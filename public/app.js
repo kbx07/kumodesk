@@ -255,7 +255,7 @@ let capitalCfg = { start: 0, currency: 'EUR', defaultRisk: 1 };
 const money = (v, d = 2) => (v == null ? '–' : `${Number(v).toLocaleString(lang, { minimumFractionDigits: d, maximumFractionDigits: d })} ${capitalCfg.currency}`);
 
 /** A broker-style "order" ticket – but it only adds an entry to the list of open positions. */
-function positionTicket(inst, a) {
+function positionTicket(inst, a, checklist = null) {
   let dir = a?.dir === 'SHORT' ? 'SHORT' : 'LONG', price = a?.close ?? null, stopTouched = false, live = false;
   const L = a?.levels;
   const suggest = () => (L ? (dir === 'LONG' ? L.kijun - 0.5 * L.atr : L.kijun + 0.5 * L.atr) : null);
@@ -284,6 +284,7 @@ function positionTicket(inst, a) {
   stop.oninput = () => { stopTouched = true; update(); }; risk.oninput = update;
   const form = h('form', { class: 'ticket' },
     h('div', { class: 'tk-head' }, h('div', null, h('div', { class: 'tk-sym' }, inst.id), h('div', { class: 'muted small' }, instName(inst))), h('div', { class: 'right' }, priceEl, priceSub)),
+    checklist ? checkSummary(checklist) : null,
     h('div', { class: 'tk-sides' }, sellBtn, buyBtn),
     h('div', { class: 'form' },
       h('label', null, T('pf.risk'), risk),
@@ -395,6 +396,38 @@ function tile(key, value, sub, tone, pct, extra) {
     h('div', { class: 'v' }, value),
     h('div', { class: 's' }, sub),
     pct != null ? h('div', { class: 'meter' }, h('i', { style: `width:${Math.max(3, Math.min(100, pct))}%` })) : null);
+}
+
+// ---------- PRE-TRADE CHECKLIST ----------
+const CHK_STATUS = { PASS: '✓', WARN: '!', FAIL: '✕', INFO: 'i' };
+const chkText = (i) => T(i.code, { ...i.params, stop: i.params.stop != null ? fmtPrice(i.params.stop) : undefined, avg: i.params.avg != null ? signed(i.params.avg, 2) : undefined, cls: i.params.cls ? catName(i.params.cls) : undefined });
+/** One line for the position ticket: how the checklist came out, and what to look at. */
+function checkSummary(c) {
+  const bad = c.items.filter((i) => !i.manual && (i.status === 'WARN' || i.status === 'FAIL'));
+  return h('div', { class: `chksum chk-${c.verdict}` }, h('b', null, T('chk.title') + ': ' + T('chk.verdict.' + c.verdict)),
+    bad.length ? h('ul', null, bad.map((i) => h('li', null, `${CHK_STATUS[i.status]} `, chkText(i)))) : null,
+    h('a', { class: 'small', href: '#/learn', onclick: () => { const dlg = document.querySelector('dialog'); dlg?.close(); } }, T('chk.pitfalls')));
+}
+/** The checklist on the instrument page: automatic checks, plus confirmations only the trader can give. */
+function checklistCard(inst, a, c) {
+  const key = `kd.chk.${inst.id}.${a.date}`;
+  let ticked = []; try { ticked = JSON.parse(store.get(key) || '[]'); } catch { ticked = []; }
+  const card = h('div', { class: `card chkcard chk-${c.verdict}`, style: 'margin-bottom:14px' },
+    h('h3', null, T('chk.title'), h('span', { class: `badge chkverdict` }, T('chk.verdict.' + c.verdict))));
+  card.append(h('p', { class: 'muted small', style: 'margin:0 0 8px' }, T('chk.sub')));
+  const rows = h('div', { class: 'fpath' });
+  for (const i of c.items.filter((x) => !x.manual)) {
+    rows.append(h('div', { class: `frow f-${i.status === 'INFO' ? 'NA' : i.status}` }, h('span', { class: 'ficon' }, CHK_STATUS[i.status]), h('span', { class: 'fname' }, T('chk.name.' + i.key)), h('span', { class: 'ftext' }, chkText(i))));
+  }
+  card.append(rows, h('div', { class: 'k muted small', style: 'margin:12px 0 4px' }, T('chk.manual')));
+  const mine = h('div', { class: 'chkmanual' });
+  for (const i of c.items.filter((x) => x.manual)) {
+    mine.append(h('label', { class: 'inline-check' }, h('input', { type: 'checkbox', checked: ticked.includes(i.key), onchange: (e) => {
+      ticked = e.target.checked ? [...new Set([...ticked, i.key])] : ticked.filter((x) => x !== i.key); store.set(key, JSON.stringify(ticked));
+    } }), h('span', null, chkText(i))));
+  }
+  card.append(mine, h('p', { class: 'hint' }, T('chk.hint'), ' ', h('a', { href: '#/learn' }, T('chk.pitfalls'))));
+  return card;
 }
 
 // ---------- PRICE-LEVEL ALERTS ----------
@@ -729,7 +762,7 @@ async function viewInstrument(id, tf, view) {
     h('a', { class: 'btn', href: '#/' }, '← ' + T('nav.dashboard')),
     instPicker(inst, d), h('span', { class: 'muted' }, instName(inst)),
     a?.ok ? [dirBadge(a.dir), gradeBox(a.grade), h('span', { class: 'badge' }, T('action.' + a.action))] : null,
-    a?.ok ? h('button', { class: 'btn primary', onclick: () => positionTicket(inst, a) }, '+ ' + T('ticket.open')) : null,
+    a?.ok ? h('button', { class: 'btn primary', onclick: () => positionTicket(inst, a, d.checklist) }, '+ ' + T('ticket.open')) : null,
     h('button', { class: 'btn' + (d.watch ? ' on' : ''), title: d.watch ? T('watch.unwatch') : T('watch.watch'), onclick: async () => { try { if (d.watch) await api(`/watchlist/${encodeURIComponent(inst.id)}`, { method: 'DELETE' }); else await api('/watchlist', { method: 'POST', body: { instrument_id: inst.id } }); render(); } catch (e) { toast(TE(e.message), true); } } }, (d.watch ? '👁 ' + T('watch.watching') : '👁 ' + T('watch.watch'))),
     h('span', { class: 'muted small' }, d.group ? T('detail.group', { name: d.group.name, time: d.group.close_time, tz: d.group.timezone }) : '')));
   if (inst.last_error) root.append(h('div', { class: 'card err', style: 'margin-bottom:14px' }, T('detail.fetchError') + ' ' + inst.last_error));
@@ -761,6 +794,7 @@ async function viewInstrument(id, tf, view) {
       d.tf !== 'h4' ? h('span', null, h('b', { style: 'color:var(--up)' }, '▲'), h('b', { style: 'color:var(--down);margin-right:5px' }, '▼'), T('legend.signals')) : null),
     h('div', { class: 'chartbox' }, canvas, tip));
   root.append(chartCard);
+  if (d.checklist && a?.ok) root.append(checklistCard(inst, a, d.checklist));
   if (d.tf !== 'h4') root.append(levelsCard(inst, a, d, pick, () => redraw()));
   if (uiMode === 'pro') root.append(funnelList(a));
   if (d.positions.length) root.append(positionsCard(d.positions, false));

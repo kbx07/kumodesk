@@ -82,6 +82,16 @@ const pl = [
       '**Składowe wyniku** D1 i W1 – z czego dokładnie wynika ocena.',
     ],
   ] },
+  { id: 'tools', title: 'Lista obserwacyjna, alerty, odtwarzanie i lista kontrolna', body: [
+    'Cztery narzędzia pomagają przejść od „ciekawe” do „gram”, bez składania zleceń za Ciebie:',
+    [
+      '**Lista obserwacyjna** (u góry Dashboardu) ma trzy kolumny: **Rokuje**, **Sprawdzamy**, **Do grania**. Aplikacja sama dodaje najlepsze setupy i przesuwa je po każdej analizie; możesz też dodawać instrumenty ręcznie (przycisk „Obserwuj” na stronie instrumentu albo „+ Dodaj”), przeciągać karty i dopisywać notatki. Wpisy ruszane ręcznie automat tylko przesuwa do przodu, nigdy ich nie usuwa.',
+      '**Alerty cenowe** (strona instrumentu): wybierz poziom – Kijun, Tenkan, krawędź chmury, stop z planu albo dowolną cenę, także klikając w wykres – a dostaniesz dzwonek, push i e-mail, gdy cena go przekroczy.',
+      '**Odtwarzanie historii** (nad wykresem D1): wybierz punkt w przeszłości i przewijaj świeca po świecy lub z prędkością 1–10×. Wszystko po wybranej świecy jest ukryte, tak jak wtedy – dobre do ćwiczenia czytania chmury i sprawdzania, jak wyglądał sygnał w chwili, gdy się pojawił.',
+      '**Lista kontrolna przed wejściem** (strona instrumentu i bilet pozycji): automatyczne kontrole danych, stopa, przegrzania, limitów i historii sygnałów oraz Twoje potwierdzenia (koszty, strata na stopie, wejście na kolejnej sesji, zasady wyłączenia).',
+      '**Nauka** (osobna zakładka): samouczek i FAQ – R, wielkość pozycji, metryki, 12 pułapek backtestu i lista kontrolna.',
+    ],
+  ] },
   { id: 'positions', title: 'Pozycje i prowadzenie na H4', body: [
     'Przycisk **Dodaj do otwartych pozycji** otwiera okno jak u brokera: kierunek, ryzyko w % kapitału i stop. Cena wejścia jest pobierana z API w chwili zapisu. **To tylko wpis na listę** – zlecenie u brokera składasz sam.',
     'Co 4 godziny (00, 04, 08, 12, 16, 20 UTC) aplikacja ocenia każdą pozycję na zamkniętych świecach H4:',
@@ -243,6 +253,16 @@ const en = [
       '**Score components** for D1 and W1 – exactly what the rating is made of.',
     ],
   ] },
+  { id: 'tools', title: 'Watch list, alerts, replay and the checklist', body: [
+    'Four tools help you get from “interesting” to “I trade” without placing orders for you:',
+    [
+      'The **watch list** (top of the Dashboard) has three columns: **Promising**, **Verifying**, **Ready to trade**. The app adds the best setups itself and moves them after every analysis; you can also add instruments by hand (the “Watch” button on the instrument page or “+ Add”), drag cards and add notes. Entries you touch by hand are only moved forward by the automation, never removed.',
+      '**Price alerts** (instrument page): pick a level – Kijun, Tenkan, a cloud edge, the plan’s stop or any price, also by clicking the chart – and you get the bell, push and e-mail when the price crosses it.',
+      '**History replay** (above the D1 chart): pick a point in the past and play on candle by candle or at 1–10× speed. Everything after the chosen candle is hidden, as it was then – good for practising reading the cloud and for seeing how a signal looked when it appeared.',
+      'The **pre-trade checklist** (instrument page and position ticket): automatic checks of the data, the stop, overextension, limits and signal history, plus your own confirmations (costs, loss at the stop, entering on the next session, shut-down rules).',
+      '**Learn** (a separate tab): a tutorial and FAQ – R, position size, metrics, the 12 backtesting pitfalls and the checklist.',
+    ],
+  ] },
   { id: 'positions', title: 'Positions and H4 management', body: [
     'The **Add to open positions** button opens a broker-style ticket: direction, risk in % of capital and a stop. The entry price is fetched from the API when you save. **This is only a list entry** – you place the order at your broker yourself.',
     'Every 4 hours (00, 04, 08, 12, 16, 20 UTC) the app rates each position on closed H4 candles:',
@@ -402,6 +422,16 @@ const de = [
       '**Plan** – Einstiegsbedingung, Ungültigkeitsniveau und vorgeschlagener Stopp, dazu Tenkan, Kijun, Wolke und ATR.',
       '**D1-Wert im Zeitverlauf** – wie lange die aktuelle Richtung schon besteht.',
       '**Bestandteile des Werts** für D1 und W1 – woraus sich die Bewertung genau ergibt.',
+    ],
+  ] },
+  { id: 'tools', title: 'Beobachtungsliste, Alarme, Wiedergabe und Checkliste', body: [
+    'Vier Werkzeuge helfen Ihnen von „interessant“ zu „ich handle“, ohne Orders für Sie aufzugeben:',
+    [
+      'Die **Beobachtungsliste** (oben im Dashboard) hat drei Spalten: **Vielversprechend**, **In Prüfung**, **Zum Handeln**. Die App fügt die besten Setups selbst hinzu und verschiebt sie nach jeder Analyse; Sie können Instrumente auch von Hand hinzufügen (Schaltfläche „Beobachten“ auf der Instrumentenseite oder „+ Hinzufügen“), Karten ziehen und Notizen schreiben. Von Hand berührte Einträge schiebt die Automatik nur vorwärts, entfernt sie aber nie.',
+      '**Preisalarme** (Instrumentenseite): wählen Sie ein Niveau – Kijun, Tenkan, eine Wolkenkante, den Stopp des Plans oder einen beliebigen Preis, auch per Klick in den Chart – und Sie erhalten Glocke, Push und E-Mail, wenn der Preis es kreuzt.',
+      '**Verlauf abspielen** (über dem D1-Chart): wählen Sie einen Punkt in der Vergangenheit und spielen Sie Kerze für Kerze oder mit 1–10-facher Geschwindigkeit vor. Alles nach der gewählten Kerze ist verborgen, wie damals – gut zum Üben des Wolkenlesens und um zu sehen, wie ein Signal bei seinem Auftreten aussah.',
+      'Die **Checkliste vor dem Einstieg** (Instrumentenseite und Positionsticket): automatische Prüfungen von Daten, Stopp, Überdehnung, Limits und Signalhistorie sowie Ihre eigenen Bestätigungen (Kosten, Verlust am Stopp, Einstieg in der nächsten Sitzung, Abschaltregeln).',
+      '**Lernen** (eigener Reiter): Tutorial und FAQ – R, Positionsgröße, Kennzahlen, die 12 Backtest-Fallstricke und die Checkliste.',
     ],
   ] },
   { id: 'positions', title: 'Positionen und Führung auf H4', body: [

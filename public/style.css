@@ -626,3 +626,14 @@ body[data-accent] .auth { --accent: var(--acc); }
 .levelform { margin: 4px 0 10px; }
 .levellist { display: grid; gap: 4px; }
 .levelrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 5px 8px; background: var(--surface-2); border-radius: var(--radius-s); }
+
+/* Pre-trade checklist */
+.chkcard { border-left: 3px solid var(--border); }
+.chkcard.chk-READY { border-left-color: var(--good); } .chkcard.chk-CAUTION { border-left-color: var(--warn); } .chkcard.chk-STOP { border-left-color: var(--crit); }
+.chkverdict { font-weight: 600; }
+.chkmanual { display: grid; gap: 6px; }
+.chkmanual .inline-check { align-items: flex-start; }
+.chksum { padding: 8px 12px; margin-bottom: 10px; background: var(--surface-2); border-radius: var(--radius-s); border-left: 3px solid var(--border); font-size: 12px; }
+.chksum.chk-READY { border-left-color: var(--good); } .chksum.chk-CAUTION { border-left-color: var(--warn); } .chksum.chk-STOP { border-left-color: var(--crit); }
+.chksum ul { margin: 4px 0; padding-left: 18px; }
+.frow.f-NA .ficon { color: var(--muted); }

@@ -17,6 +17,7 @@ import * as totp from './totp.js';
 import QRCode from 'qrcode';
 import { vapidPublicKey, pushToUser } from './push.js';
 import { updateSignals, signalStats, signalsBusy } from './signals.js';
+import { buildChecklist } from './checklist.js';
 import { LEVEL_LABELS, MAX_ACTIVE_PER_USER as MAX_ACTIVE_LEVELS } from './levels.js';
 import { syncWatchlist, watchView, classifyWatch, STAGES as WATCH_STAGES, MAX_ITEMS as WATCH_MAX } from './watchlist.js';
 import { t as tr } from '../public/i18n.js';
@@ -659,9 +660,14 @@ app.get('/api/instrument/:id', wrap(async (req, res) => {
     if ((state[inst.id] || null) !== analysis.dir && !signals.some((x) => x.date === analysis.date)) signals.push({ date: analysis.date, dir: analysis.dir, grade: analysis.grade ?? null });
   }
   chart.signals = signals;
+  // pre-trade checklist: automatic checks from the analysis and from the signal history of the last year
+  const sinceYear = new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10);
+  const cap = db.getSettings(req.user.id).capital;
+  const checklist = buildChecklist({ a: analysis, regime: market.regime?.state, signals: db.listSignals(sinceYear).filter((x) => x.closed),
+    classOf: Object.fromEntries(db.listInstruments().map((i) => [i.id, i.class])), risk1R: cap?.start > 0 ? `${Math.round(cap.start * (cap.defaultRisk || 1)) / 100} ${cap.currency}` : null });
   const w = db.getWatch(req.user.id, inst.id);
   const levels = db.listLevels(req.user.id, inst.id, 10);
-  res.json({ instrument: inst, group, analysis, chart, tf, view, openBar, levels, watch: w && !w.hidden ? { stage: w.stage } : null, updatedAt: inst.last_fetch_at, hasH4: allH4.length > 0, positions });
+  res.json({ instrument: inst, group, analysis, chart, tf, view, openBar, levels, checklist, watch: w && !w.hidden ? { stage: w.stage } : null, updatedAt: inst.last_fetch_at, hasH4: allH4.length > 0, positions });
 }));
 
 app.get('/api/status', wrap((req, res) => {

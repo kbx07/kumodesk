@@ -77,7 +77,7 @@ export async function refresh({ groupId = null, trigger = 'manual' } = {}) {
         const { bars } = await fetchInstrument(inst, settings);
         db.saveCandles(inst.id, bars);
         db.markFetch(inst.id, null);
-        checkCandles(inst.id, bars);
+        try { checkCandles(inst.id, bars); } catch (e) { console.error('[levels]', e.message); }
         fetched++;
       } catch (e) {
         db.markFetch(inst.id, e.message);
@@ -101,7 +101,7 @@ export async function refresh({ groupId = null, trigger = 'manual' } = {}) {
       if (groupId != null && !db.listInstruments(u.id).some((i) => i.enabled && i.group_id === groupId)) continue; // nothing of theirs in this group
       const market = getMarket(u.id);
       db.recordStages(u.id, market.instruments);
-      syncWatchlist(u.id, market, { notify: trigger === 'schedule' });
+      try { syncWatchlist(u.id, market, { notify: trigger === 'schedule' }); } catch (e) { console.error('[watchlist]', e.message); } // a problem there must not spoil the analysis
       const summary = summarize(market);
       const prev = db.lastSnapshot(u.id);
       const alerts = diffAlerts(prev?.summary, summary, { minGrade: settings.notify.minGrade, groupId });
