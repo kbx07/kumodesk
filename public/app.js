@@ -2,6 +2,7 @@
 import { t, has, fmtPrice, detectLang, resolveLang } from './i18n.js';
 import { drawIchimoku } from './chart.js';
 import { HELP } from './help.js';
+import { LEARN } from './learn.js';
 
 // ---------- language ----------
 const store = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* unavailable */ } } };
@@ -1411,19 +1412,31 @@ async function viewSettings() {
   return root;
 }
 
-// ---------- HOW TO USE ----------
-function viewHelp() {
-  const sections = HELP[lang] || HELP.en;
-  // **bold** -> <b>; the text comes only from help.js
-  const rich = (text) => { const el = h('span'); text.split(/\*\*(.+?)\*\*/g).forEach((part, i) => el.append(i % 2 ? h('b', null, part) : part)); return el; };
+// ---------- HOW TO USE / LEARN ----------
+/** **bold** and [text](https://…) links; the text comes only from help.js and learn.js. */
+function rich(text) {
+  const el = h('span');
+  let last = 0;
+  for (const m of text.matchAll(/\*\*(.+?)\*\*|\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g)) {
+    if (m.index > last) el.append(text.slice(last, m.index));
+    el.append(m[1] != null ? h('b', null, m[1]) : h('a', { href: m[3], target: '_blank', rel: 'noopener noreferrer' }, m[2]));
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) el.append(text.slice(last));
+  return el;
+}
+/** A page of numbered sections with a table of contents (the guide and the learning section). */
+function viewDoc(sections, titleKey, prefix) {
   const root = h('div', { class: 'help' });
-  root.append(h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', null, T('help.title')),
-    h('div', { class: 'chips' }, sections.map((sec, i) => h('button', { class: 'chip', onclick: () => document.getElementById('help-' + sec.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, `${i + 1}. ${sec.title}`)))));
-  sections.forEach((sec, i) => root.append(h('section', { class: 'card helpsec', id: 'help-' + sec.id },
+  root.append(h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', null, T(titleKey)),
+    h('div', { class: 'chips' }, sections.map((sec, i) => h('button', { class: 'chip', onclick: () => document.getElementById(prefix + sec.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }, `${i + 1}. ${sec.title}`)))));
+  sections.forEach((sec, i) => root.append(h('section', { class: 'card helpsec', id: prefix + sec.id },
     h('h2', null, `${i + 1}. ${sec.title}`),
     sec.body.map((b) => (Array.isArray(b) ? h('ul', null, b.map((li) => h('li', null, rich(li)))) : h('p', null, rich(b)))))));
   return root;
 }
+const viewHelp = () => viewDoc(HELP[lang] || HELP.en, 'help.title', 'help-');
+const viewLearn = () => viewDoc(LEARN[lang] || LEARN.en, 'learn.title', 'learn-');
 
 // ---------- SIGN-IN ----------
 const TEST_SYMBOL = { yahoo: 'EURUSD=X', twelvedata: 'EUR/USD', stooq: 'eurusd', eodhd: 'EURUSD.FOREX' };
@@ -1784,7 +1797,7 @@ async function refreshLive() {
 }
 
 // ---------- routing / loop ----------
-const NAV = [['#/', 'nav.dashboard'], ['#/portfolio', 'nav.portfolio'], ['#/history', 'nav.history'], ['#/settings', 'nav.settings'], ['#/help', 'nav.help']];
+const NAV = [['#/', 'nav.dashboard'], ['#/portfolio', 'nav.portfolio'], ['#/history', 'nav.history'], ['#/settings', 'nav.settings'], ['#/learn', 'nav.learn'], ['#/help', 'nav.help']];
 let renderSeq = 0;
 async function render() {
   const seq = ++renderSeq;
@@ -1804,6 +1817,7 @@ async function render() {
     else if (route === '#/history') node = await viewHistory();
     else if (route.startsWith('#/settings')) { const g = new URLSearchParams(route.split('?')[1] || '').get('google'); if (g) { settingsTab = 'notify'; history.replaceState(null, '', '#/settings'); setTimeout(() => toast(g === 'ok' ? T('smtp.google.ok') : T('smtp.google.fail') + ' ' + g, g !== 'ok'), 100); } node = await viewSettings(); }
     else if (route === '#/help') node = viewHelp();
+    else if (route === '#/learn') node = viewLearn();
     else node = uiMode === 'basic' ? viewBasic() : viewDashboard();
   } catch (e) { node = h('div', { class: 'card err' }, TE(e.message)); }
   if (seq === renderSeq) { $('#view').replaceChildren(node); refreshLive(); }

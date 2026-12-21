@@ -89,3 +89,17 @@ test('guide: three languages have the same sections and the same structure', asy
   assert.ok(HELP.en.length >= 8);
   for (const l of ['pl', 'de', 'en']) for (const s of HELP[l]) assert.ok(s.title && s.body.length, `${l}/${s.id}`);
 });
+
+test('learning section: three languages have the same sections and structure, and only safe links', async () => {
+  const { LEARN } = await import('../public/learn.js');
+  const shape = (l) => LEARN[l].map((s) => [s.id, s.body.map((b) => (Array.isArray(b) ? b.length : 'p'))]);
+  assert.deepEqual(shape('pl'), shape('en')); assert.deepEqual(shape('de'), shape('en'));
+  assert.ok(LEARN.en.length >= 9);
+  const pit = LEARN.en.find((s) => s.id === 'pitfalls').body.find(Array.isArray);
+  assert.equal(pit.length, 12);                                                  // the twelve pitfalls, in every language
+  for (const l of ['pl', 'de', 'en']) {
+    assert.equal(LEARN[l].find((s) => s.id === 'pitfalls').body.find(Array.isArray).length, 12);
+    const text = JSON.stringify(LEARN[l]);
+    for (const m of text.matchAll(/\]\(([^)]*)\)/g)) assert.match(m[1], /^https:\/\//);   // links are https only
+  }
+});
