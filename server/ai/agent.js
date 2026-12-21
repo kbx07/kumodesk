@@ -17,6 +17,11 @@ export function aiAvailable(user, settings = db.getSettings()) {
   return !!(ai.enabled && keyFor(ai) && user && (user.super || ai.allowUsers));
 }
 
+/** Configured, permitted AND switched on by this user on the dashboard. */
+export function aiActive(user, settings = db.getSettings()) {
+  return aiAvailable(user, settings) && !!db.getSettings(user.id).aiuse?.on;
+}
+
 export function systemPrompt({ control, lang, date }) {
   return `You are the assistant built into KumoDesk, a self-hosted decision desk that applies Ichimoku on daily candles to tell a trader what to trade and how. KumoDesk never places orders: the user places every order themselves at their own broker.
 
@@ -76,6 +81,7 @@ async function execCall(call, ctx, run) {
 export async function runAgent({ user, text, source = 'chat' }) {
   const settings = db.getSettings(), ai = settings.ai;
   if (!aiAvailable(user, settings)) throw new AiError('err.aiOff');
+  if (!db.getSettings(user.id).aiuse?.on) throw new AiError('err.aiUserOff');
   const control = CONTROLS.includes(ai.control) ? ai.control : 'confirm';
   const limit = Math.max(1, Number(ai.dailyLimit) || 60);
   const used = () => db.aiUsage(user.id).requests;
@@ -149,7 +155,7 @@ const REVIEW_PROMPT = 'The daily analysis has just finished. Review the overview
 export async function dailyReview(user) {
   try {
     const settings = db.getSettings();
-    if (!settings.ai?.autoRun || !aiAvailable(user, settings)) return null;
+    if (!settings.ai?.autoRun || !aiActive(user, settings)) return null;
     const key = `ai_review_${user.id}`, today = new Date().toISOString().slice(0, 10);
     if (db.getMeta(key) === today) return null;
     db.setMeta(key, today);

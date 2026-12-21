@@ -90,6 +90,9 @@ export function openDb(file) {
   addColumn('positions', 'advice_at', 'TEXT');
   addColumn('positions', 'stop_initial', 'REAL');
   addColumn('positions', 'user_id', 'INTEGER');
+  // where a position came from: by hand, or from a trade idea of the AI agent (and which idea)
+  addColumn('positions', 'origin', "TEXT NOT NULL DEFAULT 'manual'");
+  addColumn('positions', 'idea_id', 'INTEGER');
   addColumn('alerts', 'user_id', 'INTEGER');
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
@@ -138,6 +141,8 @@ export function openDb(file) {
     );
   `);
   addColumn('trades', 'user_id', 'INTEGER');
+  addColumn('trades', 'origin', "TEXT NOT NULL DEFAULT 'manual'");
+  addColumn('trades', 'idea_id', 'INTEGER');
   // group chat, attachments, push
   addColumn('messages', 'room_id', 'INTEGER');
   addColumn('messages', 'file_id', 'INTEGER');
@@ -282,7 +287,7 @@ function deepMerge(base, over) {
 }
 
 /** A user's personal settings (capital, risk limits) layered over the global ones. */
-export const PERSONAL_KEYS = ['capital', 'risk', 'look', 'watch', 'live'];
+export const PERSONAL_KEYS = ['capital', 'risk', 'look', 'watch', 'live', 'aiuse'];
 
 export function getSettings(userId = null) {
   const rows = db.prepare('SELECT key, value FROM settings').all();
@@ -469,18 +474,20 @@ export function savePosition(p) {
       .run(p.instrument_id, p.direction, p.risk_pct, p.entry ?? null, p.stop ?? null, p.opened ?? null, p.note ?? null, p.stop ?? null, p.id);
     return p.id;
   }
-  return Number(db.prepare('INSERT INTO positions (user_id, instrument_id, direction, risk_pct, entry, stop, stop_initial, opened, note) VALUES (?,?,?,?,?,?,?,?,?)')
-    .run(p.user_id ?? null, p.instrument_id, p.direction, p.risk_pct, p.entry ?? null, p.stop ?? null, p.stop ?? null, p.opened ?? null, p.note ?? null).lastInsertRowid);
+  return Number(db.prepare('INSERT INTO positions (user_id, instrument_id, direction, risk_pct, entry, stop, stop_initial, opened, note, origin, idea_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)')
+    .run(p.user_id ?? null, p.instrument_id, p.direction, p.risk_pct, p.entry ?? null, p.stop ?? null, p.stop ?? null, p.opened ?? null, p.note ?? null, p.origin === 'ai' ? 'ai' : 'manual', p.idea_id ?? null).lastInsertRowid);
 }
+/** Whether a position (open or closed) was already opened from this idea. */
+export const ideaUsed = (userId, ideaId) => !!(db.prepare('SELECT 1 FROM positions WHERE user_id = ? AND idea_id = ?').get(userId, Number(ideaId)) || db.prepare('SELECT 1 FROM trades WHERE user_id = ? AND idea_id = ?').get(userId, Number(ideaId)));
 export const deletePosition = (id) => db.prepare('DELETE FROM positions WHERE id = ?').run(id);
 
 // ---------- trade history ----------
 export const listTrades = (userId) => db.prepare('SELECT * FROM trades WHERE user_id = ? ORDER BY closed, id').all(userId);
 export const getTrade = (id) => db.prepare('SELECT * FROM trades WHERE id = ?').get(Number(id)) || null;
 export function addTrade(t) {
-  return Number(db.prepare(`INSERT INTO trades (user_id, instrument_id, direction, risk_pct, entry, stop_initial, exit, opened, closed, r, pnl_manual, note)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(t.user_id ?? null, t.instrument_id, t.direction, t.risk_pct, t.entry ?? null, t.stop_initial ?? null, t.exit ?? null,
-    t.opened ?? null, t.closed, t.r ?? null, t.pnl_manual ?? null, t.note ?? null).lastInsertRowid);
+  return Number(db.prepare(`INSERT INTO trades (user_id, instrument_id, direction, risk_pct, entry, stop_initial, exit, opened, closed, r, pnl_manual, note, origin, idea_id)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(t.user_id ?? null, t.instrument_id, t.direction, t.risk_pct, t.entry ?? null, t.stop_initial ?? null, t.exit ?? null,
+    t.opened ?? null, t.closed, t.r ?? null, t.pnl_manual ?? null, t.note ?? null, t.origin === 'ai' ? 'ai' : 'manual', t.idea_id ?? null).lastInsertRowid);
 }
 export const deleteTrade = (id) => db.prepare('DELETE FROM trades WHERE id = ?').run(id);
 

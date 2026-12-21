@@ -39,3 +39,11 @@ test('ledger without trades and without capital', () => {
   const Z = buildLedger([{ id: 1, instrument_id: 'X', direction: 'LONG', risk_pct: 1, closed: '2026-01-01', r: 2, pnl_manual: null }], 0);
   assert.equal(Z.trades[0].pnl, 0); assert.equal(Z.stats.returnPct, null);
 });
+
+test('ledger: results are split by where the position came from (by hand or from an AI idea)', () => {
+  const t = (id, origin, r, closed) => ({ id, instrument_id: 'EURUSD', direction: 'LONG', risk_pct: 1, r, closed, origin });
+  const { stats } = buildLedger([t(1, 'manual', 2, '2026-12-01'), t(2, 'ai', -1, '2026-12-02'), t(3, 'ai', 1, '2026-12-03'), t(4, undefined, -1, '2026-12-04')], 10000);
+  assert.equal(stats.origins.manual.trades, 2);                       // a trade without a recorded origin counts as by hand
+  assert.equal(stats.origins.ai.trades, 2); assert.equal(stats.origins.ai.avgR, 0); assert.equal(stats.origins.ai.winRate, 50);
+  assert.equal(stats.origins.manual.avgR, 0.5);
+});

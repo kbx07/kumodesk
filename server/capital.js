@@ -41,7 +41,14 @@ export function buildLedger(trades, startCapital) {
     const b = (byInstrument[r.instrument_id] ||= { id: r.instrument_id, pnl: 0, trades: 0 });
     b.pnl += r.pnl; b.trades++;
   }
+  // results by origin: positions opened by hand versus from an idea of the AI agent
+  const origins = {};
+  for (const o of ['manual', 'ai']) {
+    const rs = rows.filter((r) => (r.origin === 'ai' ? 'ai' : 'manual') === o), rr = rs.filter((r) => r.r != null);
+    origins[o] = { trades: rs.length, pnl: round(sum(rs, (r) => r.pnl), 2), avgR: rr.length ? round(sum(rr, (r) => r.r) / rr.length, 2) : null, winRate: rs.length ? round((rs.filter((r) => r.pnl > 0).length / rs.length) * 100, 1) : null };
+  }
   const stats = {
+    origins,
     start, equity: round(equity, 2),
     profit: round(equity - start, 2),
     returnPct: start > 0 ? round(((equity - start) / start) * 100, 2) : null,

@@ -53,7 +53,9 @@ async function api(path, opts = {}) {
 }
 let me = null;            // signed-in user
 let lookCfg = { theme: 'normal', accent: '', appBg: 'default', custom: {} }; // the signed-in user's own look
-let aiOn = false;                                                           // the AI agent is available to this user
+let aiOn = false;                                                           // the AI agent is configured and this user may use it
+let aiUse = false;                                                          // ...and this user has switched it on (the big dashboard button)
+let brokerWin = null;                                                       // the broker window opened beside KumoDesk, if any
 let liveCfg = { enabled: false, brokerName: '', brokerUrl: '', ack: '' };   // the user's "Live trading" link
 let loginBg = 'aurora';                                                     // sign-in screen background (server setting)
 // Theme side figures: simple paper-cut style silhouettes (clothed, no detail).
@@ -158,11 +160,13 @@ function adviceText(a) {
     + (a.suggestedStop != null ? ' ' + T('advice.newStop', { stop: fmtPrice(a.suggestedStop) }) : '');
 }
 const adviceResult = (a) => (a?.r != null ? `${signed(a.r, 2)} R` : a?.pnlPct != null ? `${signed(a.pnlPct, 2)}%` : '–');
+/** Where a position came from: a hand for "by hand", a robot for "from an idea of the AI agent". */
+const originBadge = (o) => h('span', { class: `origin ${o === 'ai' ? 'ai' : 'manual'}`, title: T(o === 'ai' ? 'origin.ai' : 'origin.manual'), 'aria-label': T(o === 'ai' ? 'origin.ai' : 'origin.manual') }, o === 'ai' ? '🤖 AI' : '✋');
 function positionsCard(positions, compact) {
   const card = h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', null, T('panel.positions'),
     h('span', { class: 'muted small' }, status?.h4?.next ? T('h4.next', { ts: fmtTs(status.h4.next) }) : '')));
   card.append(h('div', { class: 'poslist' }, positions.map((p) => h('a', { class: 'pos', href: `#/i/${p.instrument_id}?tf=h4` },
-    h('div', { class: 'pos-head' }, h('b', null, p.instrument_id), dirBadge(p.direction), adviceBadge(p.advice),
+    h('div', { class: 'pos-head' }, h('b', null, p.instrument_id), originBadge(p.origin), dirBadge(p.direction), adviceBadge(p.advice),
       h('span', { class: 'live num', 'data-live': p.instrument_id, 'data-dir': p.direction, 'data-entry': p.entry ?? '', 'data-stop': p.stop_initial ?? p.stop ?? '' }, h('span', { class: 'muted small' }, adviceResult(p.advice))), p.advice?.h4Score != null ? h('span', { class: 'muted small' }, 'H4 ', miniBar(p.advice.h4Score)) : null),
     h('div', { class: 'pos-text' }, adviceText(p.advice))))));
   if (!compact) card.append(h('p', { class: 'hint' }, T('h4.hint')));
@@ -257,15 +261,15 @@ let capitalCfg = { start: 0, currency: 'EUR', defaultRisk: 1 };
 const money = (v, d = 2) => (v == null ? '–' : `${Number(v).toLocaleString(lang, { minimumFractionDigits: d, maximumFractionDigits: d })} ${capitalCfg.currency}`);
 
 /** A broker-style "order" ticket – but it only adds an entry to the list of open positions. */
-function positionTicket(inst, a, checklist = null) {
-  let dir = a?.dir === 'SHORT' ? 'SHORT' : 'LONG', price = a?.close ?? null, stopTouched = false, live = false;
+function positionTicket(inst, a, checklist = null, idea = null) {
+  let dir = idea ? idea.args.direction : a?.dir === 'SHORT' ? 'SHORT' : 'LONG', price = a?.close ?? null, stopTouched = !!idea, live = false;
   const L = a?.levels;
   const suggest = () => (L ? (dir === 'LONG' ? L.kijun - 0.5 * L.atr : L.kijun + 0.5 * L.atr) : null);
   const priceEl = h('div', { class: 'tk-price num' }, '…'), priceSub = h('div', { class: 'muted small' }, T('ticket.loadingPrice'));
   const sellBtn = h('button', { type: 'button', class: 'tk-side short' }, h('span', null, T('ticket.sell')), h('b', null, 'SHORT'));
   const buyBtn = h('button', { type: 'button', class: 'tk-side long' }, h('span', null, T('ticket.buy')), h('b', null, 'LONG'));
-  const risk = h('input', { type: 'number', name: 'risk_pct', step: '0.05', min: '0.05', max: '100', value: capitalCfg.defaultRisk || 1, required: true });
-  const stop = h('input', { type: 'number', name: 'stop', step: 'any', required: true });
+  const risk = h('input', { type: 'number', name: 'risk_pct', step: '0.05', min: '0.05', max: '100', value: idea ? idea.args.risk_pct : capitalCfg.defaultRisk || 1, required: true });
+  const stop = h('input', { type: 'number', name: 'stop', step: 'any', required: true, value: idea ? idea.args.stop : '' });
   const note = h('input', { type: 'text', name: 'note', maxlength: 300 });
   const calc = h('div', { class: 'tk-calc' });
   const validStop = () => { const sv = Number(stop.value); return price != null && stop.value !== '' && (dir === 'LONG' ? sv < price : sv > price); };
@@ -286,6 +290,7 @@ function positionTicket(inst, a, checklist = null) {
   stop.oninput = () => { stopTouched = true; update(); }; risk.oninput = update;
   const form = h('form', { class: 'ticket' },
     h('div', { class: 'tk-head' }, h('div', null, h('div', { class: 'tk-sym' }, inst.id), h('div', { class: 'muted small' }, instName(inst))), h('div', { class: 'right' }, priceEl, priceSub)),
+    idea ? h('div', { class: 'chksum chk-CAUTION' }, originBadge('ai'), ' ', T('origin.fromIdea')) : null,
     checklist ? checkSummary(checklist) : null,
     h('div', { class: 'tk-sides' }, sellBtn, buyBtn),
     h('div', { class: 'form' },
@@ -295,7 +300,7 @@ function positionTicket(inst, a, checklist = null) {
     calc,
     h('div', { class: 'tk-notice' }, T('ticket.notice')));
   openDialog(T('ticket.title'), form, async () => {
-    const r = await api('/positions', { method: 'POST', body: { instrument_id: inst.id, direction: dir, risk_pct: Number(risk.value), stop: Number(stop.value), note: note.value, market: true } });
+    const r = await api('/positions', { method: 'POST', body: { instrument_id: inst.id, direction: dir, risk_pct: Number(risk.value), stop: Number(stop.value), note: note.value, market: true, ...(idea ? { idea_id: idea.id } : {}) } });
     await loadMarket(); wasRunning = true; poll();
     toast(T('ticket.added', { id: inst.id, dir: T('dir.' + dir), price: fmtPrice(r.entry) }));
     render();
@@ -570,6 +575,28 @@ function watchCard() {
   return card;
 }
 
+// ---------- THE BIG "USE AI" SWITCH ----------
+/** On the dashboard: one button, "Use AI" or "Do not use AI". Everything else is set up in Settings → AI. */
+function aiSwitchCard() {
+  if (!aiOn) {
+    return isSuper() ? h('div', { class: 'card aiswitch off' }, h('div', { class: 'grow' }, h('div', { class: 'aititle' }, h('b', null, T('aiuse.title'))), h('div', { class: 'muted small' }, T('aiuse.sub.off'))),
+      h('a', { class: 'btn', href: '#/settings', onclick: () => { settingsTab = 'ai'; } }, T('aiuse.configure'))) : '';
+  }
+  const box = h('div', { class: `card aiswitch ${aiUse ? 'on' : 'off'}` });
+  const toggle = async (e) => {
+    e.target.disabled = true;
+    try { await api('/settings', { method: 'PUT', body: { aiuse: { on: !aiUse } } }); await refreshFlags(); render(); }
+    catch (err) { toast(TE(err.message), true); e.target.disabled = false; }
+  };
+  const draw = (st) => box.replaceChildren(
+    h('div', { class: 'grow' }, h('div', { class: 'aititle' }, h('span', { class: `dot ${aiUse ? 'good' : ''}` }), h('b', null, T(aiUse ? 'aiuse.on' : 'aiuse.off')), h('span', { class: 'badge' }, T('ai.exp'))),
+      h('div', { class: 'muted small' }, aiUse && st ? T('aiuse.sub.on', { provider: st.provider === 'openai' ? 'ChatGPT' : 'Claude', model: st.model, control: T('ai.control.short.' + st.control) }) : aiUse ? '' : T('aiuse.sub.off'))),
+    h('div', { class: 'aiswitch-btns' }, aiUse ? h('a', { class: 'btn', href: '#/ai' }, T('aiuse.open')) : null, h('button', { class: `btn big${aiUse ? '' : ' primary'}`, onclick: toggle }, T(aiUse ? 'aiuse.stop' : 'aiuse.use'))));
+  draw(null);
+  if (aiUse) api('/ai/state').then(draw).catch(() => {});
+  return box;
+}
+
 // ---------- BASIC VIEW ----------
 function basicPicks(m) {
   const byId = Object.fromEntries(m.instruments.map((a) => [a.id, a]));
@@ -586,6 +613,7 @@ function viewBasic() {
   const tone = { ATTACK: 'good', SELECTIVE: 'warn', PROTECT: 'crit' }[m.mode];
   const root = h('div', { class: 'basic' });
   root.append(h('div', { class: `card bstatus tone-${tone}` }, h('span', { class: 'dot' }), h('div', null, h('div', { class: 'bhead' }, T('basic.today.' + m.mode)), h('div', { class: 'muted' }, T('basic.today.sub', { ts: fmtTs(m.generatedAt) })))));
+  root.append(aiSwitchCard());
   root.append(watchCard());
   if (!picks.length) root.append(h('div', { class: 'card empty' }, h('h2', null, T('basic.none')), h('p', { class: 'muted' }, T('basic.none.sub'))));
   else root.append(h('div', { class: 'bpicks' }, picks.map((a, i) => h('div', { class: 'card bpick' + (i === 0 ? ' main' : '') },
@@ -597,7 +625,7 @@ function viewBasic() {
     h('button', { class: 'btn primary', onclick: async () => { try { const d = await api(`/instrument/${encodeURIComponent(a.id)}`); positionTicket(d.instrument, d.analysis); } catch (e) { toast(TE(e.message), true); } } }, '+ ' + T('ticket.open'))))));
   if (m.portfolio.positions.length) root.append(h('div', { class: 'card', style: 'margin-top:14px' }, h('h3', null, T('basic.positions')),
     h('div', { class: 'poslist' }, m.portfolio.positions.map((p) => h('a', { class: 'pos', href: `#/i/${encodeURIComponent(p.instrument_id)}?tf=h4` },
-      h('div', { class: 'pos-head' }, h('b', null, p.instrument_id), dirBadge(p.direction), adviceBadge(p.advice)), h('div', { class: 'pos-text' }, adviceText(p.advice)))))));
+      h('div', { class: 'pos-head' }, h('b', null, p.instrument_id), originBadge(p.origin), dirBadge(p.direction), adviceBadge(p.advice)), h('div', { class: 'pos-text' }, adviceText(p.advice)))))));
   root.append(h('p', { class: 'hint', style: 'text-align:center;margin-top:16px' }, T('basic.footer'), ' ', h('button', { class: 'chip', onclick: () => setMode('pro') }, T('basic.toPro'))));
   return root;
 }
@@ -627,6 +655,7 @@ function viewDashboard() {
       { hero: true, title: ['structure', 'trend', 'setups', 'climate', 'portfolio'].map((k) => `${T('matrix.' + k)}: ${m.matrix.parts[k]}`).join('\n') }),
   ));
 
+  root.append(aiSwitchCard());
   root.append(watchCard());
   root.append(h('div', { class: `card banner tone-${TONE.exec[m.exec]}` },
     h('span', { class: 'k muted small' }, T('banner.mode')),
@@ -659,7 +688,7 @@ function viewDashboard() {
   else topCard.append(h('div', { class: 'tablewrap' }, h('table', null,
     h('thead', null, h('tr', null, [T('col.instrument'), T('col.dir'), T('pf.advice'), T('pf.result'), 'H4'].map((x) => h('th', null, x)))),
     h('tbody', null, pos.map((p) => h('tr', { class: 'click', title: adviceText(p.advice), onclick: () => { location.hash = `#/i/${encodeURIComponent(p.instrument_id)}?tf=h4`; } },
-      h('td', null, h('b', null, p.instrument_id)), h('td', null, dirBadge(p.direction)), h('td', null, adviceBadge(p.advice)),
+      h('td', { class: 'nowrap' }, h('b', null, p.instrument_id), ' ', originBadge(p.origin)), h('td', null, dirBadge(p.direction)), h('td', null, adviceBadge(p.advice)),
       h('td', { class: 'num nowrap' }, h('span', { class: 'live num', 'data-live': p.instrument_id, 'data-dir': p.direction, 'data-entry': p.entry ?? '', 'data-stop': p.stop_initial ?? p.stop ?? '' }, h('span', { class: 'muted small' }, adviceResult(p.advice)))),
       h('td', null, p.advice?.h4Score != null ? miniBar(p.advice.h4Score) : h('span', { class: 'muted' }, '–'))))))));
 
@@ -872,7 +901,7 @@ async function viewPortfolio() {
   const table = pf.positions.length ? h('div', { class: 'tablewrap' }, h('table', null,
     h('thead', null, h('tr', null, [T('col.instrument'), T('col.dir'), T('pf.risk'), T('pf.entry'), T('pf.stop'), T('col.close'), T('pf.signal'), T('pf.status'), T('pf.advice'), T('pf.note'), ''].map((x) => h('th', null, x)))),
     h('tbody', null, pf.positions.map((p) => h('tr', null,
-      h('td', null, h('a', { href: `#/i/${p.instrument_id}` }, h('b', null, p.instrument_id))), h('td', null, dirBadge(p.direction)),
+      h('td', { class: 'nowrap' }, h('a', { href: `#/i/${p.instrument_id}` }, h('b', null, p.instrument_id)), ' ', originBadge(p.origin)), h('td', null, dirBadge(p.direction)),
       h('td', { class: 'num' }, p.risk_pct + '%'), h('td', { class: 'num' }, p.entry != null ? fmtPrice(p.entry) : '–'), h('td', { class: 'num' }, p.stop != null ? fmtPrice(p.stop) : '–'),
       h('td', { class: 'num' }, p.close != null ? fmtPrice(p.close) : '–'),
       h('td', null, p.signalDir ? [dirBadge(p.signalDir), ' ', gradeBox(p.signalGrade)] : '–'),
@@ -1393,6 +1422,8 @@ async function viewSettings() {
           stat('cap.t.pf', st.profitFactor != null ? String(st.profitFactor) : '–', T('cap.t.pf.sub', { win: st.avgWin != null ? money(st.avgWin, 0) : '–', loss: st.avgLoss != null ? money(st.avgLoss, 0) : '–' })),
           stat('cap.t.dd', st.maxDrawdownPct + '%', T('cap.t.dd.sub', { best: st.best != null ? money(st.best, 0) : '–', worst: st.worst != null ? money(st.worst, 0) : '–' }), st.maxDrawdownPct > 10 ? 'warn' : 'none'),
           stat('cap.t.open', c.openRisk + '%', T('cap.t.open.sub', { n: c.openPositions })));
+        const originCard = st.origins?.ai?.trades ? h('div', { class: 'card section-gap' }, h('h3', null, T('cap.origin.title')),
+          ['manual', 'ai'].map((o) => h('div', { class: 'airow' }, h('b', null, T('cap.origin.' + o)), h('span', null, T('cap.origin.line', { n: st.origins[o].trades, avg: st.origins[o].avgR != null ? signed(st.origins[o].avgR, 2) : '–', pnl: (st.origins[o].pnl > 0 ? '+' : '') + money(st.origins[o].pnl, 0) }))))) : '';
         const charts = c.trades.length ? h('div', { class: 'grid two section-gap' },
           h('div', { class: 'card' }, h('h3', null, T('cap.chart.equity'), h('span', { class: 'muted small' }, capitalCfg.currency)), h('div', { html: equityChart(c.curve, st.start) }), h('p', { class: 'hint' }, T('cap.chart.equity.hint'))),
           h('div', { class: 'card' }, h('h3', null, T('cap.chart.trades'), h('span', { class: 'muted small' }, capitalCfg.currency)), h('div', { html: tradeBars(c.trades) }), h('p', { class: 'hint' }, T('cap.chart.trades.hint'))),
@@ -1405,7 +1436,7 @@ async function viewSettings() {
           h('div', { class: 'tablewrap' }, h('table', null,
             h('thead', null, h('tr', null, [T('pf.opened'), T('close.date'), T('col.instrument'), T('col.dir'), T('pf.risk'), T('pf.entry'), T('close.stop0'), T('close.exit'), T('close.resultR'), T('close.resultMoney'), '%', T('cap.equityAfter'), ''].map((x) => h('th', null, x)))),
             h('tbody', null, [...c.trades].reverse().map((t) => h('tr', null,
-              h('td', { class: 'muted small nowrap' }, t.opened || '–'), h('td', { class: 'small nowrap' }, t.closed), h('td', null, h('a', { href: `#/i/${encodeURIComponent(t.instrument_id)}` }, h('b', null, t.instrument_id))), h('td', null, dirBadge(t.direction)),
+              h('td', { class: 'muted small nowrap' }, t.opened || '–'), h('td', { class: 'small nowrap' }, t.closed), h('td', { class: 'nowrap' }, h('a', { href: `#/i/${encodeURIComponent(t.instrument_id)}` }, h('b', null, t.instrument_id)), ' ', originBadge(t.origin)), h('td', null, dirBadge(t.direction)),
               h('td', { class: 'num' }, t.risk_pct + '%'), h('td', { class: 'num' }, t.entry != null ? fmtPrice(t.entry) : '–'), h('td', { class: 'num' }, t.stop_initial != null ? fmtPrice(t.stop_initial) : '–'), h('td', { class: 'num' }, t.exit != null ? fmtPrice(t.exit) : '–'),
               h('td', { class: 'num' }, t.r != null ? signed(t.r, 2) + ' R' : '–'),
               h('td', { class: 'num nowrap' }, h('span', { class: `dot ${t.pnl > 0 ? 'good' : t.pnl < 0 ? 'crit' : ''}`, style: 'display:inline-block;margin-right:6px' }), (t.pnl > 0 ? '+' : '') + money(t.pnl)),
@@ -1413,7 +1444,7 @@ async function viewSettings() {
               h('td', { class: 'nowrap' }, h('button', { class: 'btn sm iconbtn', title: T('share.trade'), 'aria-label': T('share.trade'), onclick: () => shareTradeDialog(t),
                 html: '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M18 8a3 3 0 1 0-2.8-4 3 3 0 0 0 0 1.6L8.6 9.2a3 3 0 1 0 0 5.6l6.6 3.6A3 3 0 1 0 16 16.7l-6.5-3.6a3 3 0 0 0 0-2.2L16 7.3A3 3 0 0 0 18 8z" fill="currentColor"/></svg>' }), ' ',
                 h('button', { class: 'btn sm danger', onclick: async () => { if (!confirm(T('cap.confirmDelete', { id: t.instrument_id }))) return; await api(`/trades/${t.id}`, { method: 'DELETE' }); render(); } }, T('delete'))))))))) : null;
-        box.replaceChildren(h('div', { class: 'card' }, h('h3', null, T('set.tab.capital')), f, h('p', { class: 'hint' }, T('cap.hint'))), h('div', { class: 'section-gap' }, tiles), charts, table || '');
+        box.replaceChildren(h('div', { class: 'card' }, h('h3', null, T('set.tab.capital')), f, h('p', { class: 'hint' }, T('cap.hint'))), h('div', { class: 'section-gap' }, tiles), originCard, charts, table || '');
       }).catch((e) => box.replaceChildren(h('div', { class: 'card err' }, TE(e.message))));
       return box;
     },
@@ -1512,6 +1543,13 @@ function actLabel(a) {
   if (p.stop != null) p.stop = fmtPrice(p.stop);
   return T('ai.act.' + a.tool, p);
 }
+/** After the order is filled at the broker: record the position in KumoDesk, marked as coming from this idea. */
+function openFromIdea(a) {
+  if (a.used) return h('span', { class: 'muted small' }, T('ai.used'));
+  const inst = market?.instruments?.find((x) => x.id === a.args.id);
+  if (!inst) return null;
+  return h('button', { class: 'btn sm', title: T('ai.openPosition.hint'), onclick: () => positionTicket(inst, inst, null, a) }, T('ai.openPosition'));
+}
 async function viewAi() {
   let st;
   try { st = await api('/ai/state'); } catch (e) { return h('div', { class: 'card err' }, TE(e.message)); }
@@ -1553,7 +1591,7 @@ async function viewAi() {
         isSuper() ? h('div', { style: 'margin-top:8px' }, h('button', { class: 'btn sm', onclick: async () => { if (!confirm(T('ai.stopAutonomy.confirm'))) return; try { await api('/settings', { method: 'PUT', body: { ai: { control: 'confirm' } } }); toast(T('ai.stopAutonomy.done')); await reload(); } catch (e) { toast(TE(e.message), true); } } }, T('ai.stopAutonomy'))) : null) : '',
       st.proposals.some((a) => a.status === 'proposed') ? h('div', { class: 'card' }, h('h3', null, T('ai.proposals')), st.proposals.filter((a) => a.status === 'proposed').map((a) => row(a, h('span', { class: 'nowrap' },
         h('button', { class: 'btn sm primary', onclick: () => decide(a, 'accept') }, T('ai.accept')), ' ', h('button', { class: 'btn sm', onclick: () => decide(a, 'dismiss') }, T('ai.dismiss')))))) : '',
-      st.proposals.some((a) => a.status === 'accepted') ? h('div', { class: 'card' }, h('h3', null, T('ai.accepted')), st.proposals.filter((a) => a.status === 'accepted').slice(0, 8).map((a) => row(a, h('span', { class: 'badge st-accepted' }, T(a.result?.auto ? 'ai.autoAccepted' : 'ai.status.accepted')))),
+      st.proposals.some((a) => a.status === 'accepted') ? h('div', { class: 'card' }, h('h3', null, T('ai.accepted')), st.proposals.filter((a) => a.status === 'accepted').slice(0, 8).map((a) => row(a, h('span', { class: 'nowrap' }, h('span', { class: 'badge st-accepted' }, T(a.result?.auto ? 'ai.autoAccepted' : 'ai.status.accepted')), ' ', openFromIdea(a)))),
         liveCfg?.enabled && liveCfg.brokerUrl ? h('a', { class: 'small', href: '#/live' }, T('nav.live')) : null) : '',
       h('div', { class: 'card aichat' }, h('div', { class: 'aimsgs' }, msgs.length ? msgs.map(bubble) : h('p', { class: 'muted' }, T('ai.chat.empty')),
         thinking ? h('div', { class: 'aimsg assistant' }, h('div', { class: 'muted' }, T('ai.thinking'))) : ''),
@@ -1579,6 +1617,36 @@ function liveBrief(it) {
   const risk = it.risk, amount = capitalCfg.start > 0 ? T('live.brief.amount', { amount: money((currentEquity ?? capitalCfg.start) * risk / 100), risk }) : T('live.brief.risk', { risk });
   return T('live.brief', { broker: liveCfg.brokerName || new URL(liveCfg.brokerUrl).host, dir: T(it.dir === 'LONG' ? 'basic.buy' : 'basic.sell'), instrument: `${it.id}${it.name && it.name !== it.id ? ` (${it.name})` : ''}`, stop: fmtPrice(it.stop), amount, price: fmtPrice(it.price) });
 }
+/**
+ * The broker in a window beside KumoDesk. We keep the handle, so that we can close the window when the job is done. A browser
+ * only lets a page close a window it opened while that window still has its opener, which is why this mode is less isolated
+ * than the plain "New tab" link (`noopener`): the broker's page could, technically, reach back to this window.
+ */
+function openBrokerWindow() {
+  if (brokerWin && !brokerWin.closed) { brokerWin.focus(); return; }
+  const w = Math.floor(screen.availWidth / 2), left = (screen.availLeft || 0) + screen.availWidth - w, top = screen.availTop || 0;
+  const win = window.open('', 'kumobroker', `popup=yes,width=${w},height=${screen.availHeight},left=${left},top=${top}`);
+  if (!win) { toast(T('live.popup.blocked'), true); return; }
+  win.location.href = liveCfg.brokerUrl;
+  brokerWin = win;
+  render();
+}
+/** Shows that the broker window is open, closes it on request and notices when it was closed by hand. */
+function brokerBar() {
+  const bar = h('div', { class: 'brokerbar', hidden: true });
+  const show = () => {
+    const open = !!(brokerWin && !brokerWin.closed);
+    bar.hidden = !open;
+    bar.replaceChildren(h('span', null, '🟢 ', T('live.popup.open')), h('button', { class: 'btn sm', onclick: () => { brokerWin.close(); done(); } }, T('live.popup.close')));
+  };
+  const done = () => { brokerWin = null; show(); window.focus(); toast(T('live.popup.closed')); };
+  show();
+  const timer = setInterval(() => {
+    if (!bar.isConnected) { clearInterval(timer); return; }
+    if (brokerWin && brokerWin.closed) done();
+  }, 1000);
+  return bar;
+}
 async function viewLive() {
   if (!(liveCfg?.enabled && liveCfg.brokerUrl)) return h('div', { class: 'card' }, h('h3', null, T('live.title')), h('p', { class: 'muted' }, T('live.need')), h('a', { class: 'btn', href: '#/settings', onclick: () => { settingsTab = 'general'; } }, T('nav.settings')));
   const items = [];
@@ -1590,16 +1658,17 @@ async function viewLive() {
     }
   } catch { /* the list is optional here */ }
   if (aiOn) {
-    try { for (const p of (await api('/ai/state')).proposals.filter((x) => x.status === 'accepted')) { const inst = market?.instruments?.find((y) => y.id === p.args.id); items.push({ id: p.args.id, name: inst ? instName(inst) : p.args.id, dir: p.args.direction, price: p.args.price, stop: p.args.stop, risk: p.args.risk_pct, src: p.result?.auto ? 'aiauto' : 'ai', note: p.args.rationale }); } } catch { /* optional */ }
+    try { for (const p of (await api('/ai/state')).proposals.filter((x) => x.status === 'accepted')) { const inst = market?.instruments?.find((y) => y.id === p.args.id); items.push({ id: p.args.id, name: inst ? instName(inst) : p.args.id, dir: p.args.direction, price: p.args.price, stop: p.args.stop, risk: p.args.risk_pct, src: p.result?.auto ? 'aiauto' : 'ai', note: p.args.rationale, idea: p }); } } catch { /* optional */ }
   }
   const name = liveCfg.brokerName || new URL(liveCfg.brokerUrl).host;
   const row = (it) => h('div', { class: 'airow' }, h('div', { class: 'grow' }, h('b', null, it.id), ' ', dirBadge(it.dir), ' ', h('span', { class: 'small' }, `${fmtPrice(it.price)} · ${T('ticket.stop')} ${fmtPrice(it.stop)} · ${it.risk}%`),
     h('span', { class: 'badge', style: 'margin-left:8px' }, T('live.src.' + it.src)), it.note ? h('div', { class: 'muted small' }, it.note) : null),
-    h('button', { class: 'btn sm', onclick: () => copyText(liveBrief(it)) }, T('live.copy')));
+    h('span', { class: 'nowrap' }, h('button', { class: 'btn sm', onclick: () => copyText(liveBrief(it)) }, T('live.copy')), it.idea ? [' ', openFromIdea(it.idea)] : null));
   return h('div', null,
     h('div', { class: 'card livewarn' }, h('h3', null, T('live.title'), h('span', { class: 'badge' }, T('ai.exp'))), h('p', null, h('b', null, T('live.warn.title'))),
       h('ul', null, h('li', null, T('live.warn.1')), h('li', null, T('live.warn.2')), h('li', null, T('live.warn.3'))),
-      h('a', { class: 'btn primary', href: liveCfg.brokerUrl, target: '_blank', rel: 'noopener noreferrer' }, T('live.open', { name }), ' ↗')),
+      h('span', { class: 'sharerow' }, h('button', { class: 'btn primary', onclick: openBrokerWindow }, T('live.open', { name }), ' ⧉'), h('a', { class: 'btn', href: liveCfg.brokerUrl, target: '_blank', rel: 'noopener noreferrer' }, T('live.openTab'), ' ↗')),
+      h('p', { class: 'hint' }, T('live.popup.hint'), ' ', T('live.popup.trust')), brokerBar()),
     h('div', { class: 'card' }, h('h3', null, T('live.ideas'), items.length > 1 ? h('button', { class: 'btn sm', onclick: () => copyText(items.map(liveBrief).join('\n\n---\n\n')) }, T('live.copyAll')) : null),
       items.length ? items.map(row) : h('p', { class: 'muted' }, T('live.ideas.none')), h('p', { class: 'hint' }, T('live.hint'))));
 }
@@ -1998,7 +2067,7 @@ function navItems() {
   items.splice(at < 0 ? items.length : at, 0, ...extra);
   return items;
 }
-const refreshFlags = async () => { try { const cfg = await api('/settings'); aiOn = !!cfg.aiAvailable; liveCfg = cfg.settings.live; } catch { /* keep what we have */ } };
+const refreshFlags = async () => { try { const cfg = await api('/settings'); aiOn = !!cfg.aiAvailable; aiUse = !!cfg.aiActive; liveCfg = cfg.settings.live; } catch { /* keep what we have */ } };
 let renderSeq = 0;
 async function render() {
   const seq = ++renderSeq;
@@ -2094,7 +2163,7 @@ async function startApp() {
     status = st; wasRunning = st.job.running;
     capitalCfg = cfg.settings.capital;
     lookCfg = cfg.settings.look; applyLook(); // the user's own look, once signed in
-    aiOn = !!cfg.aiAvailable; liveCfg = cfg.settings.live; render();
+    aiOn = !!cfg.aiAvailable; aiUse = !!cfg.aiActive; liveCfg = cfg.settings.live; render();
     api('/capital').then((c) => { currentEquity = c.stats.equity; }).catch(() => {});
     // first launch: e-mail language = browser language
     if (isSuper() && !cfg.settings.notify.lang) api('/settings', { method: 'PUT', body: { notify: { lang } } }).catch(() => {});

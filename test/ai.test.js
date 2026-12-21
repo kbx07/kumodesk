@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import * as db from '../server/db.js';
 import { hooks } from '../server/quote.js';
-import { runAgent, decideAction, dailyReview, testConnection, aiAvailable, systemPrompt, MAX_STEPS } from '../server/ai/agent.js';
+import { runAgent, decideAction, dailyReview, testConnection, aiAvailable, aiActive, systemPrompt, MAX_STEPS } from '../server/ai/agent.js';
 import { toolsFor, validateWrite, hooks as toolHooks } from '../server/ai/tools.js';
 import { AiError } from '../server/ai/providers.js';
 
@@ -13,6 +13,8 @@ const KEY = 'sk-ant-test-0123456789abcdef';
 const admin = db.createUser({ username: 'boss', pass_hash: 'x', role: 'admin', email: '' });      // the first account is the super administrator
 const other = db.createUser({ username: 'other', pass_hash: 'x', role: 'user', email: '' });
 const asUser = (u) => ({ ...db.getUser(u.id) });
+const switchOn = (u, on = true) => db.saveUserSettings(u.id, { aiuse: { on } });                 // the master switch on the dashboard
+switchOn(admin);
 db.saveCandles('EURUSD', [{ date: '2026-12-17', o: 1.09, h: 1.11, l: 1.08, c: 1.1 }, { date: '2026-12-18', o: 1.1, h: 1.12, l: 1.09, c: 1.1 }]);
 
 // ---------- mock providers ----------
@@ -117,6 +119,13 @@ test('ai: who may use the agent, and what each user can see', async () => {
   setAi({ enabled: false }); assert.equal(aiAvailable(asUser(admin)), false);
   setAi({ anthropicKey: '' }); assert.equal(aiAvailable(asUser(admin)), false);
   assert.match(systemPrompt({ control: 'confirm', lang: 'pl', date: '2026-12-21' }), /Reply in Polish/);
+  // the user's own master switch: off means the agent does nothing for them, not even the daily review
+  setAi({ allowUsers: true, autoRun: true });
+  assert.equal(aiActive(asUser(other)), false); switchOn(other);
+  assert.equal(aiActive(asUser(other)), true); switchOn(other, false);
+  await assert.rejects(() => runAgent({ user: asUser(other), text: 'hi' }), (e) => e.code === 'err.aiUserOff');
+  assert.equal(await dailyReview(asUser(other)), null);
+  setAi({ autoRun: false });
 });
 
 test('ai: provider errors become our codes and never carry the key', async () => {

@@ -319,6 +319,11 @@ test('server: setup, sign-in, roles, portfolio isolation, sharing, messages', as
   assert.equal((await alice('GET', '/settings')).body.aiAvailable, true);
   assert.equal((await bob('POST', '/ai/chat', { message: 'hi' })).body.error, 'err.aiOff');
   assert.equal((await alice('POST', '/ai/chat', { message: '   ' })).body.error, 'err.aiEmpty');
+  assert.equal((await alice('POST', '/ai/chat', { message: 'hi' })).body.error, 'err.aiUserOff');        // configured, but the user has not switched it on
+  assert.equal((await bob('PUT', '/settings', { aiuse: { on: true } })).body.error, 'err.aiOff');         // cannot be switched on without permission
+  assert.equal((await alice('PUT', '/settings', { aiuse: { on: true } })).status, 200);
+  assert.equal((await alice('GET', '/settings')).body.aiActive, true);
+  assert.equal((await alice('PUT', '/settings', { aiuse: { on: false } })).status, 200);
   assert.equal((await alice('POST', '/ai/actions/999/approve')).status, 404);
   assert.equal((await alice('PUT', '/settings', { ai: { control: 'autonomous', maxAutoTrades: 99 } })).body.settings.ai.maxAutoTrades, 20); // capped
   assert.equal((await alice('PUT', '/settings', { ai: { control: 'confirm', maxAutoTrades: 3 } })).body.settings.ai.control, 'confirm');

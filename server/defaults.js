@@ -238,6 +238,7 @@ export const DEFAULT_SETTINGS = {
   capital: { start: 0, currency: 'EUR', defaultRisk: 1 },
   appearance: { theme: 'normal', accent: '', loginBg: 'aurora', appBg: 'default', custom: {} }, // server-wide: only loginBg is still used
   watch: { auto: true },
+  aiuse: { on: false },                                                                         // personal: "use the AI agent" – the master switch on the dashboard
   live: { enabled: false, brokerName: '', brokerUrl: '', ack: '' },                              // personal: "Live trading" – a link to the user's own broker
   // EXPERIMENTAL – an AI agent (Claude or ChatGPT) that can read KumoDesk and, within limits, act on it. Server-wide; keys never leave the server.
   ai: { enabled: false, provider: 'anthropic', model: '', control: 'confirm', allowUsers: false, autoRun: false, dailyLimit: 60, maxAutoTrades: 3, anthropicKey: '', openaiKey: '' },                                                                         // personal: the watch list fills itself

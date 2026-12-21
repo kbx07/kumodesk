@@ -654,3 +654,16 @@ body[data-accent] .auth { --accent: var(--acc); }
 .livewarn ul { margin: 6px 0 12px; padding-left: 20px; }
 .grow { flex: 1 1 220px; }
 .good { color: var(--good); }
+
+/* where a position came from */
+.origin { display: inline-block; font-size: 12px; line-height: 1; padding: 2px 5px; border-radius: 999px; background: var(--surface-2); vertical-align: middle; }
+.origin.ai { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
+
+/* the big "Use AI" switch, the broker window bar */
+.aiswitch { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; border-left: 4px solid var(--border); margin-bottom: 14px; }
+.aiswitch.on { border-left-color: var(--good); }
+.aiswitch .aititle { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.aiswitch-btns { display: flex; gap: 10px; align-items: center; }
+.btn.big { font-size: 16px; font-weight: 700; padding: 12px 30px; }
+.brokerbar { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 10px; padding: 8px 12px; background: var(--surface-2); border-radius: var(--radius-s); }
+.brokerbar[hidden] { display: none; }

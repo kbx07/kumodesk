@@ -19,7 +19,7 @@ import { vapidPublicKey, pushToUser } from './push.js';
 import { updateSignals, signalStats, signalsBusy } from './signals.js';
 import { userChecklist } from './checklist-user.js';
 import { quoteFor } from './quote.js';
-import { aiAvailable, startRun, getRun, decideAction, testConnection, CONTROLS as AI_CONTROLS, dailyReview } from './ai/agent.js';
+import { aiAvailable, aiActive, startRun, getRun, decideAction, testConnection, CONTROLS as AI_CONTROLS, dailyReview } from './ai/agent.js';
 import { PROVIDER_IDS as AI_PROVIDERS, MODEL_HINTS as AI_MODEL_HINTS, DEFAULT_MODEL as AI_DEFAULT_MODEL, AiError } from './ai/providers.js';
 import { LEVEL_LABELS, MAX_ACTIVE_PER_USER as MAX_ACTIVE_LEVELS } from './levels.js';
 import { syncWatchlist, watchView, classifyWatch, STAGES as WATCH_STAGES, MAX_ITEMS as WATCH_MAX } from './watchlist.js';
@@ -434,13 +434,14 @@ const aiFail = (res, e) => {
 };
 app.get('/api/ai/state', wrap((req, res) => {
   const s = db.getSettings(), ai = s.ai, usage = db.aiUsage(req.user.id);
-  res.json({ available: aiAvailable(req.user, s), enabled: !!ai.enabled, provider: ai.provider, model: ai.model || AI_DEFAULT_MODEL[ai.provider], control: ai.control, autoRun: !!ai.autoRun,
-    usage: { ...usage, limit: ai.dailyLimit }, messages: db.listAiMessages(req.user.id, 40),
-    pending: db.listAiActions(req.user.id, { statuses: ['pending'] }), proposals: db.listAiActions(req.user.id, { statuses: ['proposed', 'accepted'], limit: 30 }), recent: db.listAiActions(req.user.id, { statuses: ['done', 'rejected', 'failed', 'dismissed'], limit: 15 }) });
+  res.json({ available: aiAvailable(req.user, s), active: aiActive(req.user, s), enabled: !!ai.enabled, provider: ai.provider, model: ai.model || AI_DEFAULT_MODEL[ai.provider], control: ai.control, autoRun: !!ai.autoRun,
+    usage: { ...usage, limit: ai.dailyLimit }, messages: db.listAiMessages(req.user.id, 40), // `used`: a position was already opened from that idea
+    pending: db.listAiActions(req.user.id, { statuses: ['pending'] }), proposals: db.listAiActions(req.user.id, { statuses: ['proposed', 'accepted'], limit: 30 }).map((a) => ({ ...a, used: a.status === 'accepted' && db.ideaUsed(req.user.id, a.id) })), recent: db.listAiActions(req.user.id, { statuses: ['done', 'rejected', 'failed', 'dismissed'], limit: 15 }) });
 }));
 app.post('/api/ai/chat', aiOnly, wrap((req, res) => {
   const text = String(req.body?.message || '').trim().slice(0, 2000);
   if (!text) throw bad('err.aiEmpty');
+  if (!aiActive(req.user)) throw bad('err.aiUserOff');
   try { res.status(202).json({ run: startRun(req.user, text) }); } catch (e) { aiFail(res, e); }
 }));
 app.get('/api/ai/runs/:id', aiOnly, wrap((req, res) => {
@@ -773,7 +774,7 @@ app.get('/api/settings', wrap((req, res) => {
   res.json({
     settings: publicSettings(req.user),
     mailReady: smtpReady(db.getSettings()),
-    aiAvailable: aiAvailable(req.user), aiModels: AI_MODEL_HINTS, aiDefaultModel: AI_DEFAULT_MODEL,
+    aiAvailable: aiAvailable(req.user), aiActive: aiActive(req.user), aiModels: AI_MODEL_HINTS, aiDefaultModel: AI_DEFAULT_MODEL,
     loginBgs: LOGIN_BGS, appBgs: APP_BGS, themes: THEMES, accents: ACCENTS,
     providers: Object.values(PROVIDERS).map((p) => ({ id: p.id, name: p.name, needsKey: p.needsKey, daily: !!p.fetchDaily, live: !!p.fetchQuote })),
     classes: CLASSES,
@@ -801,6 +802,7 @@ app.put('/api/settings', wrap((req, res) => {
     delete l.custom; // images change only through file upload
   }
   if (patch.watch) patch.watch = { auto: !!patch.watch.auto };
+  if (patch.aiuse) { if (patch.aiuse.on && !aiAvailable(req.user)) throw bad('err.aiOff'); patch.aiuse = { on: !!patch.aiuse.on }; } // the user's master switch
   if (patch.ai) { // EXPERIMENTAL: the AI agent (server-wide, super administrator)
     const a = patch.ai, out = {};
     if (a.enabled != null) out.enabled = !!a.enabled;
@@ -1056,6 +1058,13 @@ app.post('/api/positions', wrap(async (req, res) => {
     p.opened = p.opened || new Date().toISOString().slice(0, 10);
     if (p.stop != null && (p.direction === 'LONG' ? p.stop >= p.entry : p.stop <= p.entry)) throw bad('err.stopSide');
   }
+  // a position opened from an idea of the AI agent carries that origin; the server checks the idea, the page cannot just claim it
+  if (req.body?.idea_id != null) {
+    const idea = db.getAiAction(req.user.id, req.body.idea_id);
+    if (!idea || idea.tool !== 'propose_trade' || idea.status !== 'accepted' || idea.args.id !== p.instrument_id) throw bad('err.ideaInvalid');
+    if (db.ideaUsed(req.user.id, idea.id)) throw bad('err.ideaUsed');
+    p.origin = 'ai'; p.idea_id = idea.id;
+  }
   const id = db.savePosition(p);
   invalidate(); kickH4(req.user.id);
   log(req, 'trade', 'trade.open', { id: p.instrument_id, dir: p.direction, risk: p.risk_pct });
@@ -1074,7 +1083,7 @@ app.post('/api/positions/:id/close', wrap(async (req, res) => {
   const tradeId = db.addTrade({
     user_id: req.user.id,
     instrument_id: pos.instrument_id, direction: pos.direction, risk_pct: pos.risk_pct, entry: pos.entry, stop_initial: stop0, exit,
-    opened: pos.opened, closed: b.closed || new Date().toISOString().slice(0, 10), r, pnl_manual: pnlManual, note: b.note ?? pos.note,
+    opened: pos.opened, closed: b.closed || new Date().toISOString().slice(0, 10), r, pnl_manual: pnlManual, note: b.note ?? pos.note, origin: pos.origin, idea_id: pos.idea_id,
   });
   db.deletePosition(pos.id);
   invalidate();
