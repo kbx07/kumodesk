@@ -17,7 +17,10 @@ import * as totp from './totp.js';
 import QRCode from 'qrcode';
 import { vapidPublicKey, pushToUser } from './push.js';
 import { updateSignals, signalStats, signalsBusy } from './signals.js';
-import { buildChecklist } from './checklist.js';
+import { userChecklist } from './checklist-user.js';
+import { quoteFor } from './quote.js';
+import { aiAvailable, startRun, getRun, decideAction, testConnection, CONTROLS as AI_CONTROLS, dailyReview } from './ai/agent.js';
+import { PROVIDER_IDS as AI_PROVIDERS, MODEL_HINTS as AI_MODEL_HINTS, DEFAULT_MODEL as AI_DEFAULT_MODEL, AiError } from './ai/providers.js';
 import { LEVEL_LABELS, MAX_ACTIVE_PER_USER as MAX_ACTIVE_LEVELS } from './levels.js';
 import { syncWatchlist, watchView, classifyWatch, STAGES as WATCH_STAGES, MAX_ITEMS as WATCH_MAX } from './watchlist.js';
 import { t as tr } from '../public/i18n.js';
@@ -64,13 +67,17 @@ function sniffImage(buf) {
 }
 
 const API_KEYS = ['twelvedataKey', 'stooqKey', 'eodhdKey', 'finnhubKey'];
+const AI_KEYS = ['anthropicKey', 'openaiKey'];
 /** Settings visible to a user: personal ones always, server data (SMTP, keys) for administrators only. */
 function publicSettings(user) {
   const s = db.getSettings(user.id);
   // API keys and passwords never leave the server: the page only learns whether one is stored
   const keys = Object.fromEntries(API_KEYS.flatMap((k) => [[k, ''], [`${k}Set`, !!s.data[k]]]));
-  if (user.super) return { ...s, data: { ...s.data, ...keys }, smtp: { ...s.smtp, pass: '', passSet: !!s.smtp.pass, oauthClientSecret: '', oauthSecretSet: !!s.smtp.oauthClientSecret, oauthRefreshToken: '', oauthConnected: !!s.smtp.oauthRefreshToken } };
-  return { ...s, smtp: { host: '', port: 587, security: 'starttls', user: '', pass: '', from: '', to: '', passSet: false, auth: 'password', oauthClientId: '', oauthClientSecret: '', oauthRefreshToken: '' }, data: { ...s.data, twelvedataKey: '', stooqKey: '', finnhubKey: '', eodhdKey: '' } };
+  const aiKeys = Object.fromEntries(AI_KEYS.flatMap((k) => [[k, ''], [`${k}Set`, !!s.ai?.[k]]]));
+  // only the super administrator sees how the agent is set up; others learn just whether they may use it
+  const aiOthers = { enabled: !!s.ai?.enabled, allowUsers: !!s.ai?.allowUsers, control: s.ai?.control };
+  if (user.super) return { ...s, ai: { ...s.ai, ...aiKeys }, data: { ...s.data, ...keys }, smtp: { ...s.smtp, pass: '', passSet: !!s.smtp.pass, oauthClientSecret: '', oauthSecretSet: !!s.smtp.oauthClientSecret, oauthRefreshToken: '', oauthConnected: !!s.smtp.oauthRefreshToken } };
+  return { ...s, ai: aiOthers, smtp: { host: '', port: 587, security: 'starttls', user: '', pass: '', from: '', to: '', passSet: false, auth: 'password', oauthClientId: '', oauthClientSecret: '', oauthRefreshToken: '' }, data: { ...s.data, twelvedataKey: '', stooqKey: '', finnhubKey: '', eodhdKey: '' } };
 }
 
 /** Writes an event log entry. */
@@ -391,7 +398,7 @@ app.post('/api/signals/rebuild', admin, wrap((req, res) => {
 }));
 
 // ---------- logs ----------
-const LOG_CATEGORIES = ['auth', 'trade', 'system', 'data', 'notify', 'admin'];
+const LOG_CATEGORIES = ['auth', 'trade', 'system', 'data', 'notify', 'admin', 'ai'];
 app.get('/api/logs', superOnly, wrap((req, res) => {
   const q = req.query, isAdm = true;
   const category = LOG_CATEGORIES.includes(q.category) ? q.category : null;
@@ -417,6 +424,42 @@ app.post('/api/levels', wrap(async (req, res) => {
 app.delete('/api/levels/:id', wrap((req, res) => {
   if (!db.deleteLevel(req.user.id, req.params.id)) return res.status(404).json({ error: 'err.notFound' });
   res.json({ ok: true });
+}));
+
+// ---------- AI agent (experimental) ----------
+const aiOnly = (req, res, next) => (aiAvailable(req.user) ? next() : res.status(403).json({ error: 'err.aiOff' }));
+const aiFail = (res, e) => {
+  if (e instanceof AiError) { if (e.detail) console.warn('[ai]', e.code, e.detail); return res.status(e.code === 'err.aiBusy' ? 409 : 400).json({ error: e.code, detail: e.detail }); }
+  console.error('[ai]', e); return res.status(500).json({ error: 'err.aiProvider' });
+};
+app.get('/api/ai/state', wrap((req, res) => {
+  const s = db.getSettings(), ai = s.ai, usage = db.aiUsage(req.user.id);
+  res.json({ available: aiAvailable(req.user, s), enabled: !!ai.enabled, provider: ai.provider, model: ai.model || AI_DEFAULT_MODEL[ai.provider], control: ai.control, autoRun: !!ai.autoRun,
+    usage: { ...usage, limit: ai.dailyLimit }, messages: db.listAiMessages(req.user.id, 40),
+    pending: db.listAiActions(req.user.id, { statuses: ['pending'] }), proposals: db.listAiActions(req.user.id, { statuses: ['proposed', 'accepted'], limit: 30 }), recent: db.listAiActions(req.user.id, { statuses: ['done', 'rejected', 'failed', 'dismissed'], limit: 15 }) });
+}));
+app.post('/api/ai/chat', aiOnly, wrap((req, res) => {
+  const text = String(req.body?.message || '').trim().slice(0, 2000);
+  if (!text) throw bad('err.aiEmpty');
+  try { res.status(202).json({ run: startRun(req.user, text) }); } catch (e) { aiFail(res, e); }
+}));
+app.get('/api/ai/runs/:id', aiOnly, wrap((req, res) => {
+  const r = getRun(req.user.id, req.params.id);
+  if (!r) return res.status(404).json({ error: 'err.notFound' });
+  res.json(r);
+}));
+app.post('/api/ai/actions/:id/:decision', aiOnly, wrap(async (req, res) => {
+  const d = req.params.decision;
+  if (!['approve', 'reject', 'accept', 'dismiss'].includes(d)) throw bad('err.stage');
+  const r = await decideAction(req.user, req.params.id, d);
+  if (r.status === 404) return res.status(404).json({ error: 'err.notFound' });
+  if (r.status === 409) return res.status(409).json({ error: 'err.aiDecided' });
+  invalidate();
+  res.json({ action: r.action });
+}));
+app.delete('/api/ai/history', wrap((req, res) => { db.clearAiMessages(req.user.id); res.json({ ok: true }); }));
+app.post('/api/ai/test', superOnly, wrap(async (req, res) => {
+  try { res.json(await testConnection(db.getSettings().ai)); } catch (e) { aiFail(res, e); }
 }));
 
 // ---------- watch list ----------
@@ -660,11 +703,7 @@ app.get('/api/instrument/:id', wrap(async (req, res) => {
     if ((state[inst.id] || null) !== analysis.dir && !signals.some((x) => x.date === analysis.date)) signals.push({ date: analysis.date, dir: analysis.dir, grade: analysis.grade ?? null });
   }
   chart.signals = signals;
-  // pre-trade checklist: automatic checks from the analysis and from the signal history of the last year
-  const sinceYear = new Date(Date.now() - 365 * 86400000).toISOString().slice(0, 10);
-  const cap = db.getSettings(req.user.id).capital;
-  const checklist = buildChecklist({ a: analysis, regime: market.regime?.state, signals: db.listSignals(sinceYear).filter((x) => x.closed),
-    classOf: Object.fromEntries(db.listInstruments().map((i) => [i.id, i.class])), risk1R: cap?.start > 0 ? `${Math.round(cap.start * (cap.defaultRisk || 1)) / 100} ${cap.currency}` : null });
+  const checklist = userChecklist(req.user.id, analysis, market); // pre-trade checklist: automatic checks from the analysis and the signal history
   const w = db.getWatch(req.user.id, inst.id);
   const levels = db.listLevels(req.user.id, inst.id, 10);
   res.json({ instrument: inst, group, analysis, chart, tf, view, openBar, levels, checklist, watch: w && !w.hidden ? { stage: w.stage } : null, updatedAt: inst.last_fetch_at, hasH4: allH4.length > 0, positions });
@@ -734,6 +773,7 @@ app.get('/api/settings', wrap((req, res) => {
   res.json({
     settings: publicSettings(req.user),
     mailReady: smtpReady(db.getSettings()),
+    aiAvailable: aiAvailable(req.user), aiModels: AI_MODEL_HINTS, aiDefaultModel: AI_DEFAULT_MODEL,
     loginBgs: LOGIN_BGS, appBgs: APP_BGS, themes: THEMES, accents: ACCENTS,
     providers: Object.values(PROVIDERS).map((p) => ({ id: p.id, name: p.name, needsKey: p.needsKey, daily: !!p.fetchDaily, live: !!p.fetchQuote })),
     classes: CLASSES,
@@ -748,7 +788,7 @@ app.put('/api/settings', wrap((req, res) => {
   const globalKeys = Object.keys(patch).filter((k) => !db.PERSONAL_KEYS.includes(k));
   if (globalKeys.length && req.user.role !== 'admin') throw Object.assign(new Error('err.adminOnly'), { status: 403 });
   // market data, mail server and notification rules belong to the super administrator
-  if (globalKeys.some((k) => ['data', 'smtp', 'notify'].includes(k)) && !req.user.super) throw Object.assign(new Error('err.superOnly'), { status: 403 });
+  if (globalKeys.some((k) => ['data', 'smtp', 'notify', 'ai'].includes(k)) && !req.user.super) throw Object.assign(new Error('err.superOnly'), { status: 403 });
   if (patch.appearance) { // server-wide: only the sign-in background
     if (patch.appearance.loginBg != null && !LOGIN_BGS.includes(patch.appearance.loginBg)) throw bad('err.background');
     patch.appearance = patch.appearance.loginBg != null ? { loginBg: patch.appearance.loginBg } : {};
@@ -761,6 +801,34 @@ app.put('/api/settings', wrap((req, res) => {
     delete l.custom; // images change only through file upload
   }
   if (patch.watch) patch.watch = { auto: !!patch.watch.auto };
+  if (patch.ai) { // EXPERIMENTAL: the AI agent (server-wide, super administrator)
+    const a = patch.ai, out = {};
+    if (a.enabled != null) out.enabled = !!a.enabled;
+    if (a.allowUsers != null) out.allowUsers = !!a.allowUsers;
+    if (a.autoRun != null) out.autoRun = !!a.autoRun;
+    if (a.provider != null) { if (!AI_PROVIDERS.includes(a.provider)) throw bad('err.aiProviderName'); out.provider = a.provider; }
+    if (a.control != null) { if (!AI_CONTROLS.includes(a.control)) throw bad('err.aiControl'); out.control = a.control; }
+    if (a.model != null) { const m = String(a.model).trim(); if (m && !/^[A-Za-z0-9._:/-]{1,80}$/.test(m)) throw bad('err.aiModel'); out.model = m; }
+    if (a.dailyLimit != null) out.dailyLimit = Math.max(1, Math.min(1000, Math.round(Number(a.dailyLimit)) || 60));
+    for (const k of AI_KEYS) {                                                       // keys are write-only: empty keeps, a dash removes
+      if (a[k] === '-') out[k] = ''; else if (a[k]) out[k] = String(a[k]).trim();
+    }
+    patch.ai = out;
+  }
+  if (patch.live) { // personal: where "Live trading" leads (the user's own broker page)
+    const l = patch.live, out = {};
+    if (l.brokerName != null) out.brokerName = String(l.brokerName).trim().slice(0, 40);
+    if (l.brokerUrl != null) {
+      const raw = String(l.brokerUrl).trim();
+      if (raw) { let u; try { u = new URL(raw); } catch { throw bad('err.brokerUrl'); } if (u.protocol !== 'https:' || raw.length > 300) throw bad('err.brokerUrl'); out.brokerUrl = u.toString(); }
+      else out.brokerUrl = '';
+    }
+    if (l.enabled != null) out.enabled = !!l.enabled;
+    if (l.ack != null) out.ack = l.ack ? new Date().toISOString() : '';
+    const cur = db.getSettings(req.user.id).live, next = { ...cur, ...out };
+    if (next.enabled && (!next.brokerUrl || !next.ack)) throw bad('err.liveNeeds');
+    patch.live = out;
+  }
   if (patch.risk) for (const k of ['maxTotal', 'maxCurrency', 'maxPosition']) if (patch.risk[k] != null) { const v = Number(patch.risk[k]); if (!(v > 0 && v <= 100)) throw bad('err.riskPct'); patch.risk[k] = v; }
   if (patch.smtp) {
     if (!patch.smtp.pass && !patch.smtp.clearPass) delete patch.smtp.pass;
@@ -943,17 +1011,6 @@ app.delete('/api/instruments/:id', wrap((req, res) => {
 }));
 
 // ---------- current price ----------
-/** Price from the API; if the source fails – the last close from the database (marked as stale). */
-async function quoteFor(inst) {
-  try {
-    const q = await fetchInstrumentQuote(inst, db.getSettings());
-    return { price: q.price, time: q.time, source: q.provider, live: true };
-  } catch (e) {
-    const last = db.getCandles(inst.id).at(-1);
-    if (!last) throw bad('err.noQuote');
-    return { price: last.c, time: last.date, source: 'candle', live: false, error: e.message };
-  }
-}
 app.get('/api/quote/:id', wrap(async (req, res) => {
   const inst = db.getInstrument(req.params.id);
   if (!inst) return res.status(404).json({ error: 'err.notFound' });

@@ -9,6 +9,7 @@ import { pushAlerts } from './push.js';
 import { updateSignals, resultR } from './signals.js';
 import { syncWatchlist } from './watchlist.js';
 import { checkCandles } from './levels.js';
+import { dailyReview } from './ai/agent.js';
 
 // The market picture depends on the user's portfolio and limits, so the cache is per user.
 // Key 0 = the market alone, without positions (snapshots, group reports, shared alerts).
@@ -101,6 +102,7 @@ export async function refresh({ groupId = null, trigger = 'manual' } = {}) {
       if (groupId != null && !db.listInstruments(u.id).some((i) => i.enabled && i.group_id === groupId)) continue; // nothing of theirs in this group
       const market = getMarket(u.id);
       db.recordStages(u.id, market.instruments);
+      if (trigger === 'schedule') dailyReview(u).catch(() => {}); // the AI agent's daily look (once a day per user, only if switched on)
       try { syncWatchlist(u.id, market, { notify: trigger === 'schedule' }); } catch (e) { console.error('[watchlist]', e.message); } // a problem there must not spoil the analysis
       const summary = summarize(market);
       const prev = db.lastSnapshot(u.id);

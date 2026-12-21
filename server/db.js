@@ -181,6 +181,11 @@ export function openDb(file) {
   db.exec(`CREATE TABLE IF NOT EXISTS level_alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, instrument_id TEXT NOT NULL,
     level REAL NOT NULL, way TEXT NOT NULL, label TEXT, note TEXT, ref_price REAL, created TEXT NOT NULL, triggered TEXT, trigger_price REAL);
     CREATE INDEX IF NOT EXISTS level_alerts_active ON level_alerts (triggered, instrument_id);`);
+  // AI agent: conversation, actions (with their approval state) and daily usage
+  db.exec(`CREATE TABLE IF NOT EXISTS ai_messages (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL, ts TEXT NOT NULL, source TEXT NOT NULL DEFAULT 'chat');
+    CREATE TABLE IF NOT EXISTS ai_actions (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, ts TEXT NOT NULL, tool TEXT NOT NULL, args TEXT NOT NULL,
+      status TEXT NOT NULL, result TEXT, source TEXT NOT NULL DEFAULT 'chat', decided TEXT);
+    CREATE TABLE IF NOT EXISTS ai_usage (user_id INTEGER NOT NULL, day TEXT NOT NULL, requests INTEGER NOT NULL DEFAULT 0, tokens_in INTEGER NOT NULL DEFAULT 0, tokens_out INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, day));`);
   // since which candle each funnel stage has its current result (from the day-by-day replay of the market, shared)
   db.exec('CREATE TABLE IF NOT EXISTS stage_hist (instrument_id TEXT NOT NULL, stage TEXT NOT NULL, status TEXT NOT NULL, since TEXT NOT NULL, PRIMARY KEY (instrument_id, stage))');
   // when each funnel stage of an instrument last changed its status, per user
@@ -277,7 +282,7 @@ function deepMerge(base, over) {
 }
 
 /** A user's personal settings (capital, risk limits) layered over the global ones. */
-export const PERSONAL_KEYS = ['capital', 'risk', 'look', 'watch'];
+export const PERSONAL_KEYS = ['capital', 'risk', 'look', 'watch', 'live'];
 
 export function getSettings(userId = null) {
   const rows = db.prepare('SELECT key, value FROM settings').all();
@@ -560,6 +565,7 @@ export function deleteUser(id) {
   db.prepare('DELETE FROM stage_log WHERE user_id = ?').run(id);
   db.prepare('DELETE FROM watchlist WHERE user_id = ?').run(id);
   db.prepare('DELETE FROM level_alerts WHERE user_id = ?').run(id);
+  for (const tb of ['ai_messages', 'ai_actions', 'ai_usage']) db.prepare(`DELETE FROM ${tb} WHERE user_id = ?`).run(id);
   db.prepare('DELETE FROM snapshots WHERE user_id = ?').run(id);
   db.prepare('UPDATE instruments SET owner_id = NULL WHERE owner_id = ?').run(id);
   db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(id);
@@ -774,6 +780,26 @@ export const countActiveLevels = (userId) => db.prepare('SELECT COUNT(*) n FROM 
 /** Marks an alert as triggered; false when it was already (so a crossing is reported once). */
 export const triggerLevel = (id, price, ts) => db.prepare('UPDATE level_alerts SET triggered = ?, trigger_price = ? WHERE id = ? AND triggered IS NULL').run(ts, price, id).changes > 0;
 export const deleteLevel = (userId, id) => db.prepare('DELETE FROM level_alerts WHERE user_id = ? AND id = ?').run(userId, Number(id)).changes > 0;
+// ---------- AI agent ----------
+export const addAiMessage = (userId, role, content, source = 'chat') => db.prepare('INSERT INTO ai_messages (user_id, role, content, ts, source) VALUES (?,?,?,?,?)').run(userId, role, String(content).slice(0, 8000), new Date().toISOString(), source);
+export const listAiMessages = (userId, limit = 40) => db.prepare('SELECT id, role, content, ts, source FROM (SELECT * FROM ai_messages WHERE user_id = ? ORDER BY id DESC LIMIT ?) ORDER BY id').all(userId, limit);
+export const clearAiMessages = (userId) => db.prepare('DELETE FROM ai_messages WHERE user_id = ?').run(userId);
+const parseAction = (r) => r && ({ ...r, args: safeJson(r.args, {}), result: safeJson(r.result, null) });
+export const addAiAction = (userId, a) => Number(db.prepare('INSERT INTO ai_actions (user_id, ts, tool, args, status, result, source) VALUES (?,?,?,?,?,?,?)')
+  .run(userId, new Date().toISOString(), a.tool, JSON.stringify(a.args || {}), a.status, a.result == null ? null : JSON.stringify(a.result), a.source || 'chat').lastInsertRowid);
+export const getAiAction = (userId, id) => parseAction(db.prepare('SELECT * FROM ai_actions WHERE user_id = ? AND id = ?').get(userId, Number(id)));
+export const listAiActions = (userId, { statuses = null, limit = 40 } = {}) => {
+  const rows = statuses
+    ? db.prepare(`SELECT * FROM ai_actions WHERE user_id = ? AND status IN (${statuses.map(() => '?').join(',')}) ORDER BY id DESC LIMIT ?`).all(userId, ...statuses, limit)
+    : db.prepare('SELECT * FROM ai_actions WHERE user_id = ? ORDER BY id DESC LIMIT ?').all(userId, limit);
+  return rows.map(parseAction);
+};
+export const setAiAction = (id, status, result = null) => db.prepare('UPDATE ai_actions SET status = ?, result = ?, decided = ? WHERE id = ?').run(status, result == null ? null : JSON.stringify(result), new Date().toISOString(), Number(id));
+export function bumpAiUsage(userId, tokensIn = 0, tokensOut = 0, requests = 1, day = new Date().toISOString().slice(0, 10)) {
+  db.prepare(`INSERT INTO ai_usage (user_id, day, requests, tokens_in, tokens_out) VALUES (?,?,?,?,?) ON CONFLICT(user_id, day) DO UPDATE SET
+    requests = requests + excluded.requests, tokens_in = tokens_in + excluded.tokens_in, tokens_out = tokens_out + excluded.tokens_out`).run(userId, day, requests, tokensIn, tokensOut);
+}
+export const aiUsage = (userId, day = new Date().toISOString().slice(0, 10)) => db.prepare('SELECT requests, tokens_in, tokens_out FROM ai_usage WHERE user_id = ? AND day = ?').get(userId, day) || { requests: 0, tokens_in: 0, tokens_out: 0 };
 export const allStageHist = () => db.prepare('SELECT instrument_id, stage, status FROM stage_hist').all();
 export const setStageHist = (id, stage, status, since) => db.prepare(`INSERT INTO stage_hist (instrument_id, stage, status, since) VALUES (?,?,?,?)
   ON CONFLICT(instrument_id, stage) DO UPDATE SET status = excluded.status, since = excluded.since`).run(id, stage, status, since);
