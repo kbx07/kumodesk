@@ -2,6 +2,7 @@
 import * as db from './db.js';
 import { groupDue, localParts } from './timeutil.js';
 import { refresh, checkPositions, job } from './runner.js';
+import { checkLevels } from './levels.js';
 
 const attempts = new Map(); // `${groupId}:${date}` -> { n, next }
 const MAX_ATTEMPTS = 3, RETRY_MS = 10 * 60 * 1000;
@@ -63,8 +64,16 @@ export async function tickH4(now = new Date()) {
   }
 }
 
+let lastLevels = 0;
+/** Price-level alerts against live prices, about once a minute. */
+export async function tickLevels(now = Date.now()) {
+  if (job.running || now - lastLevels < 60000) return;
+  lastLevels = now;
+  try { await checkLevels(); } catch (e) { console.error('[levels]', e.message); }
+}
+
 export function startScheduler() {
-  const run = () => tick().then(() => tickH4()).catch((e) => console.error('[scheduler]', e));
+  const run = () => tick().then(() => tickH4()).then(() => tickLevels()).catch((e) => console.error('[scheduler]', e));
   setTimeout(run, 5000);
   return setInterval(run, 30000);
 }

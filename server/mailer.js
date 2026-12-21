@@ -131,6 +131,16 @@ export async function sendReport(ctx) {
   }
 }
 
+/** A price level was crossed. */
+export async function sendLevelAlert(settings, { to, lang, id, way, level, price, note }) {
+  const L = resolveLang(lang || settings.notify.lang);
+  const tt = (k, p) => t(L, k, p);
+  const p = { id, way, level: fmtPrice(level), price: fmtPrice(price) };
+  const line = tt('alert.level', p);
+  const html = `<div style="font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:#111;max-width:560px"><h2 style="margin:0 0 10px">KumoDesk</h2><p style="font-size:16px">${esc(line)}</p>${note ? `<p style="color:#555">${esc(note)}</p>` : ''}<p style="color:#888;font-size:12px;margin-top:18px">${esc(tt('disclaimer'))}</p></div>`;
+  await send(settings, `[KumoDesk] ${id} ${fmtPrice(level)}`, html, [line, note || '', '', tt('disclaimer')].filter((x) => x !== undefined).join('\n'), to);
+}
+
 /** Invitation: a link where the new user chooses their own password. */
 export async function sendInvite(settings, { to, lang, username, link, days }) {
   const L = resolveLang(lang || settings.notify.lang);

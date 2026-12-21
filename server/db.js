@@ -177,6 +177,10 @@ export function openDb(file) {
   db.exec(`CREATE TABLE IF NOT EXISTS watchlist (user_id INTEGER NOT NULL, instrument_id TEXT NOT NULL, stage TEXT NOT NULL, dir TEXT,
     source TEXT NOT NULL DEFAULT 'auto', hidden INTEGER NOT NULL DEFAULT 0, added TEXT NOT NULL, since TEXT NOT NULL,
     seen_date TEXT, misses INTEGER NOT NULL DEFAULT 0, note TEXT, trail TEXT NOT NULL DEFAULT '[]', PRIMARY KEY (user_id, instrument_id))`);
+  // price-level alerts: "tell me when EURUSD crosses 1.0850"
+  db.exec(`CREATE TABLE IF NOT EXISTS level_alerts (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, instrument_id TEXT NOT NULL,
+    level REAL NOT NULL, way TEXT NOT NULL, label TEXT, note TEXT, ref_price REAL, created TEXT NOT NULL, triggered TEXT, trigger_price REAL);
+    CREATE INDEX IF NOT EXISTS level_alerts_active ON level_alerts (triggered, instrument_id);`);
   // since which candle each funnel stage has its current result (from the day-by-day replay of the market, shared)
   db.exec('CREATE TABLE IF NOT EXISTS stage_hist (instrument_id TEXT NOT NULL, stage TEXT NOT NULL, status TEXT NOT NULL, since TEXT NOT NULL, PRIMARY KEY (instrument_id, stage))');
   // when each funnel stage of an instrument last changed its status, per user
@@ -395,6 +399,7 @@ export function deleteInstrument(id) {
   db.prepare('DELETE FROM play_marks WHERE instrument_id = ?').run(id);
   db.prepare('DELETE FROM stage_hist WHERE instrument_id = ?').run(id);
   db.prepare('DELETE FROM watchlist WHERE instrument_id = ?').run(id);
+  db.prepare('DELETE FROM level_alerts WHERE instrument_id = ?').run(id);
   db.prepare('DELETE FROM instruments WHERE id = ?').run(id);
 }
 export function markFetch(id, error) {
@@ -554,6 +559,7 @@ export function deleteUser(id) {
   db.prepare('DELETE FROM user_instruments WHERE user_id = ?').run(id);
   db.prepare('DELETE FROM stage_log WHERE user_id = ?').run(id);
   db.prepare('DELETE FROM watchlist WHERE user_id = ?').run(id);
+  db.prepare('DELETE FROM level_alerts WHERE user_id = ?').run(id);
   db.prepare('DELETE FROM snapshots WHERE user_id = ?').run(id);
   db.prepare('UPDATE instruments SET owner_id = NULL WHERE owner_id = ?').run(id);
   db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(id);
@@ -753,6 +759,21 @@ export function putWatch(userId, w) {
 }
 export const deleteWatch = (userId, id) => db.prepare('DELETE FROM watchlist WHERE user_id = ? AND instrument_id = ?').run(userId, id);
 export const countWatch = (userId) => db.prepare('SELECT COUNT(*) n FROM watchlist WHERE user_id = ? AND hidden = 0').get(userId).n;
+// ---------- price-level alerts ----------
+export const addLevel = (userId, a) => Number(db.prepare('INSERT INTO level_alerts (user_id, instrument_id, level, way, label, note, ref_price, created) VALUES (?,?,?,?,?,?,?,?)')
+  .run(userId, a.instrument_id, a.level, a.way, a.label ?? null, a.note ?? null, a.ref_price ?? null, new Date().toISOString()).lastInsertRowid);
+/** A user's alerts: all active ones plus the most recently triggered; optionally for one instrument. */
+export function listLevels(userId, instrumentId = null, keep = 30) {
+  const w = instrumentId ? 'AND instrument_id = ?' : '', args = instrumentId ? [userId, instrumentId] : [userId];
+  const active = db.prepare(`SELECT * FROM level_alerts WHERE user_id = ? ${w} AND triggered IS NULL ORDER BY instrument_id, level`).all(...args);
+  const done = db.prepare(`SELECT * FROM level_alerts WHERE user_id = ? ${w} AND triggered IS NOT NULL ORDER BY triggered DESC LIMIT ?`).all(...args, keep);
+  return [...active, ...done];
+}
+export const activeLevels = () => db.prepare('SELECT * FROM level_alerts WHERE triggered IS NULL').all();
+export const countActiveLevels = (userId) => db.prepare('SELECT COUNT(*) n FROM level_alerts WHERE user_id = ? AND triggered IS NULL').get(userId).n;
+/** Marks an alert as triggered; false when it was already (so a crossing is reported once). */
+export const triggerLevel = (id, price, ts) => db.prepare('UPDATE level_alerts SET triggered = ?, trigger_price = ? WHERE id = ? AND triggered IS NULL').run(ts, price, id).changes > 0;
+export const deleteLevel = (userId, id) => db.prepare('DELETE FROM level_alerts WHERE user_id = ? AND id = ?').run(userId, Number(id)).changes > 0;
 export const allStageHist = () => db.prepare('SELECT instrument_id, stage, status FROM stage_hist').all();
 export const setStageHist = (id, stage, status, since) => db.prepare(`INSERT INTO stage_hist (instrument_id, stage, status, since) VALUES (?,?,?,?)
   ON CONFLICT(instrument_id, stage) DO UPDATE SET status = excluded.status, since = excluded.since`).run(id, stage, status, since);

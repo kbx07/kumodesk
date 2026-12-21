@@ -396,6 +396,37 @@ function tile(key, value, sub, tone, pct, extra) {
     pct != null ? h('div', { class: 'meter' }, h('i', { style: `width:${Math.max(3, Math.min(100, pct))}%` })) : null);
 }
 
+// ---------- PRICE-LEVEL ALERTS ----------
+/** Alerts on the instrument page: set a level (an Ichimoku line, the plan's stop, or any price) and be told when it is crossed. */
+function levelsCard(inst, a, d, pick, redraw) {
+  const active = (d.levels || []).filter((x) => !x.triggered), done = (d.levels || []).filter((x) => x.triggered);
+  const lv = a?.levels || {};
+  const presets = [['kijun', lv.kijun], ['tenkan', lv.tenkan], ['cloudTop', lv.cloudTop], ['cloudBottom', lv.cloudBottom], ['stop', a?.plan?.params?.stop], ['close', a?.close]].filter(([, v]) => v != null);
+  const price = h('input', { type: 'number', name: 'level', step: 'any', min: '0', required: true, placeholder: T('levels.price'), style: 'width:150px' });
+  const note = h('input', { type: 'text', name: 'note', maxlength: 120, placeholder: T('levels.note'), style: 'width:220px' });
+  const sel = h('select', { name: 'label', style: 'width:auto', onchange: (e) => { const p = presets.find(([k]) => k === e.target.value); if (p) price.value = Number(p[1].toPrecision(7)); } },
+    h('option', { value: 'custom' }, T('levels.preset.custom')), presets.map(([k, v]) => h('option', { value: k }, `${T('levels.preset.' + k)} (${fmtPrice(v)})`)));
+  const form = h('form', { class: 'sharerow levelform' }, sel, price, note,
+    h('button', { class: 'btn sm primary' }, T('levels.add')),
+    h('button', { type: 'button', class: 'btn sm', title: T('levels.onChart.hint'), onclick: () => {
+      pick.active = true; redraw(); toast(T('levels.onChart.hint'));
+      pick.cb = (p) => { pick.active = false; price.value = p; sel.value = 'custom'; redraw(); price.focus(); };
+    } }, T('levels.onChart')));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    try { await api('/levels', { method: 'POST', body: { instrument_id: inst.id, level: Number(price.value), label: sel.value, note: note.value } }); toast(T('saved')); render(); }
+    catch (ex) { toast(TE(ex.message), true); }
+  };
+  const row = (x) => h('div', { class: 'levelrow' }, h('b', { class: 'num' }, fmtPrice(x.level)), h('span', { class: 'muted small' }, T('levels.way.' + x.way)),
+    x.label && x.label !== 'custom' && x.label !== 'chart' ? h('span', { class: 'badge' }, T('levels.preset.' + x.label)) : null, x.note ? h('span', { class: 'small' }, x.note) : null,
+    x.triggered ? h('span', { class: 'muted small' }, T('levels.at', { ts: fmtTs(x.triggered), price: fmtPrice(x.trigger_price) })) : null,
+    h('button', { class: 'wbtn', style: 'margin-left:auto', title: T('levels.remove'), 'aria-label': T('levels.remove'), onclick: async () => { try { await api(`/levels/${x.id}`, { method: 'DELETE' }); render(); } catch (e) { toast(TE(e.message), true); } } }, '✕'));
+  return h('div', { class: 'card', style: 'margin-bottom:14px' }, h('h3', null, T('levels.title'), h('span', { class: 'muted small' }, T('levels.count', { n: active.length }))),
+    form, active.length ? h('div', { class: 'levellist' }, active.map(row)) : h('p', { class: 'muted small' }, T('levels.none')),
+    done.length ? [h('div', { class: 'k muted small', style: 'margin:10px 0 4px' }, T('levels.done')), h('div', { class: 'levellist' }, done.map(row))] : '',
+    h('p', { class: 'hint' }, T('levels.hint')));
+}
+
 // ---------- HISTORY REPLAY ----------
 /** The chart as it looked at candle rp.k: nothing after that candle exists yet – lines, cloud, Chikou and signals alike. */
 function replayData(d, rp) {
@@ -708,6 +739,7 @@ async function viewInstrument(id, tf, view) {
   const link = (tfv, vw) => `#/i/${encodeURIComponent(inst.id)}?tf=${tfv}&view=${vw}`;
   const tip = h('div', { class: 'tip', hidden: true });
   const rp = { on: false, k: 0, playing: false, speed: 1 }; // history replay state
+  const pick = { active: false, cb: null };                    // "pick a price on the chart" for alerts
   const canvas = h('canvas', { role: 'img', 'aria-label': `Ichimoku ${inst.id}` });
   const chartCard = h('div', { class: 'card', style: 'margin-bottom:14px' },
     h('h3', null, h('span', { class: 'chips' }, d.tf === 'h4' ? T('detail.chartH4') : T('detail.chart'),
@@ -728,9 +760,10 @@ async function viewInstrument(id, tf, view) {
       d.tf !== 'h4' ? h('span', null, h('b', { style: 'color:var(--up)' }, '▲'), h('b', { style: 'color:var(--down);margin-right:5px' }, '▼'), T('legend.signals')) : null),
     h('div', { class: 'chartbox' }, canvas, tip));
   root.append(chartCard);
+  if (d.tf !== 'h4') root.append(levelsCard(inst, a, d, pick, () => redraw()));
   if (uiMode === 'pro') root.append(funnelList(a));
   if (d.positions.length) root.append(positionsCard(d.positions, false));
-  const redraw = () => drawIchimoku(canvas, tip, replayData(d, rp), { open: T('ohlc.o'), high: T('ohlc.h'), low: T('ohlc.l'), close: T('ohlc.c'), ahead: T('chart.ahead'), open_candle: T('chart.openCandle'), signal: T('chart.signal'), LONG: T('dir.LONG'), SHORT: T('dir.SHORT') });
+  const redraw = () => drawIchimoku(canvas, tip, { ...replayData(d, rp), levels: (d.levels || []).filter((x) => !x.triggered), pick }, { open: T('ohlc.o'), high: T('ohlc.h'), low: T('ohlc.l'), close: T('ohlc.c'), ahead: T('chart.ahead'), open_candle: T('chart.openCandle'), signal: T('chart.signal'), LONG: T('dir.LONG'), SHORT: T('dir.SHORT') });
   requestAnimationFrame(redraw);
   window.onresize = () => { if (canvas.isConnected) redraw(); };
 
@@ -1691,7 +1724,7 @@ async function shareBox() {
 }
 
 // ---------- BELL ----------
-const BELL_ICON = { ANALYSIS: '◎', NEW_SETUP: '▲', UPGRADE: '▲', SETUP_LOST: '▽', REGIME: '↻', EXEC: '↻', POSITION: '!', POSITION_H4: '!' };
+const BELL_ICON = { ANALYSIS: '◎', NEW_SETUP: '▲', UPGRADE: '▲', SETUP_LOST: '▽', REGIME: '↻', EXEC: '↻', POSITION: '!', POSITION_H4: '!', LEVEL: '⚑', WATCH: '◉' };
 function updateBell() {
   const n = status?.bell?.unread || 0, el = $('#bellcount');
   el.hidden = !n; el.textContent = n > 99 ? '99+' : String(n);

@@ -8,6 +8,7 @@ import { advisePosition, closedH4, ACTION_RANK } from './positions.js';
 import { pushAlerts } from './push.js';
 import { updateSignals, resultR } from './signals.js';
 import { syncWatchlist } from './watchlist.js';
+import { checkCandles } from './levels.js';
 
 // The market picture depends on the user's portfolio and limits, so the cache is per user.
 // Key 0 = the market alone, without positions (snapshots, group reports, shared alerts).
@@ -76,6 +77,7 @@ export async function refresh({ groupId = null, trigger = 'manual' } = {}) {
         const { bars } = await fetchInstrument(inst, settings);
         db.saveCandles(inst.id, bars);
         db.markFetch(inst.id, null);
+        checkCandles(inst.id, bars);
         fetched++;
       } catch (e) {
         db.markFetch(inst.id, e.message);

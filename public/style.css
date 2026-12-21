@@ -621,3 +621,8 @@ body[data-accent] .auth { --accent: var(--acc); }
 .replayctl { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; padding: 8px 10px; background: var(--surface-2); border-radius: var(--radius-s); }
 .replayctl input[type=range] { flex: 1 1 200px; min-width: 140px; accent-color: var(--accent); }
 .replayctl[hidden] { display: none; }
+
+/* Price-level alerts */
+.levelform { margin: 4px 0 10px; }
+.levellist { display: grid; gap: 4px; }
+.levelrow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 5px 8px; background: var(--surface-2); border-radius: var(--radius-s); }

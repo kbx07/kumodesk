@@ -296,6 +296,13 @@ test('server: setup, sign-in, roles, portfolio isolation, sharing, messages', as
   assert.equal((await bob('GET', '/watchlist')).body.auto, false);
   assert.equal((await bob('DELETE', '/watchlist/EURUSD')).body.items.length, 0);
   assert.equal((await bob('DELETE', '/watchlist/EURUSD')).status, 404);
+  // price-level alerts: validation and ownership (live prices are covered by the unit tests)
+  assert.deepEqual((await bob('GET', '/levels')).body.items, []);
+  assert.equal((await bob('POST', '/levels', { instrument_id: 'NOPE', level: 1.1 })).body.error, 'err.instrument');
+  assert.equal((await bob('POST', '/levels', { instrument_id: 'EURUSD', level: -3 })).body.error, 'err.level');
+  assert.equal((await bob('POST', '/levels', { instrument_id: 'EURUSD', level: 'abc' })).body.error, 'err.level');
+  assert.equal((await bob('DELETE', '/levels/999')).status, 404);
+  assert.ok(Array.isArray((await bob('GET', '/instrument/EURUSD')).body.levels));
   // presence: who is online and on which device
   const me1 = people.find((u) => u.username === 'carol');
   assert.equal(me1.online, true); assert.equal(me1.devices.length, 1); assert.ok(me1.lastSeen);

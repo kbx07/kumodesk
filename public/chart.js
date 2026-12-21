@@ -4,7 +4,7 @@ import { fmtPrice } from './i18n.js';
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
 export function drawIchimoku(canvas, tip, data, labels, visible = 150) {
-  const { bars, tenkan, kijun, cloudA, cloudB, shift, openBar, signals = [] } = data;
+  const { bars, tenkan, kijun, cloudA, cloudB, shift, openBar, signals = [], levels = [] } = data;
   const n = bars.length;
   const from = Math.max(0, n - visible);
   const slots = n - from + shift;
@@ -25,7 +25,7 @@ export function drawIchimoku(canvas, tip, data, labels, visible = 150) {
     const C = {
       grid: css('--grid'), axis: css('--axis'), muted: css('--muted'), ink: css('--ink-2'),
       up: css('--up'), down: css('--down'), tenkan: css('--line-tenkan'), kijun: css('--line-kijun'),
-      chikou: css('--line-chikou'), cloudUp: css('--cloud-up'), cloudDown: css('--cloud-down'), surface: css('--surface'),
+      chikou: css('--line-chikou'), accent: css('--accent'), cloudUp: css('--cloud-up'), cloudDown: css('--cloud-down'), surface: css('--surface'),
     };
     ctx.clearRect(0, 0, w, h);
     if (!n) return;
@@ -114,13 +114,24 @@ export function drawIchimoku(canvas, tip, data, labels, visible = 150) {
     for (let i = from + shift; i < n; i++) { const xx = x(i - shift), yy = y(bars[i].c); if (!st) { ctx.moveTo(xx, yy); st = true; } else ctx.lineTo(xx, yy); }
     ctx.stroke();
 
+    // price-level alerts: a dashed line with its price on the axis
+    for (const lv of levels) {
+      if (!(lv.level >= lo && lv.level <= hi)) continue;
+      const yy = y(lv.level);
+      ctx.save(); ctx.strokeStyle = C.accent; ctx.fillStyle = C.accent; ctx.lineWidth = 1.2; ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.moveTo(pad.l, yy); ctx.lineTo(w - pad.r, yy); ctx.stroke(); ctx.setLineDash([]);
+      const txt = '⚑ ' + fmtPrice(lv.level), tw = ctx.measureText(txt).width + 8;
+      ctx.fillRect(w - pad.r + 2, yy - 8, tw, 16); ctx.fillStyle = '#fff'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(txt, w - pad.r + 6, yy);
+      ctx.restore();
+    }
     // crosshair
     if (hover != null) {
       const i = hover;
       ctx.strokeStyle = C.muted; ctx.lineWidth = 1; ctx.setLineDash([2, 3]);
       ctx.beginPath(); ctx.moveTo(x(i), pad.t); ctx.lineTo(x(i), h - pad.b); ctx.stroke(); ctx.setLineDash([]);
     }
-    render.geom = { x, step, w, h };
+    render.geom = { x, step, w, h, lo, hi, top: pad.t, ph };
+    canvas.style.cursor = data.pick?.active ? 'crosshair' : '';
   }
 
   function onMove(ev) {
@@ -148,6 +159,13 @@ export function drawIchimoku(canvas, tip, data, labels, visible = 150) {
   function onLeave() { hover = null; tip.hidden = true; render(); }
 
   canvas.onmousemove = onMove; canvas.onmouseleave = onLeave;
+  // pick a price on the chart (used to place an alert exactly where the line is wanted)
+  canvas.onclick = (ev) => {
+    const pk = data.pick, g = render.geom;
+    if (!pk?.active || !g) return;
+    const yy = ev.clientY - canvas.getBoundingClientRect().top;
+    pk.cb(Number((g.hi - ((yy - g.top) / g.ph) * (g.hi - g.lo)).toPrecision(6)));
+  };
   canvas.ontouchstart = canvas.ontouchmove = (e) => { if (e.touches[0]) onMove(e.touches[0]); };
   render();
   return render;

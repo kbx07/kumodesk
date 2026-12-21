@@ -17,6 +17,7 @@ import * as totp from './totp.js';
 import QRCode from 'qrcode';
 import { vapidPublicKey, pushToUser } from './push.js';
 import { updateSignals, signalStats, signalsBusy } from './signals.js';
+import { LEVEL_LABELS, MAX_ACTIVE_PER_USER as MAX_ACTIVE_LEVELS } from './levels.js';
 import { syncWatchlist, watchView, classifyWatch, STAGES as WATCH_STAGES, MAX_ITEMS as WATCH_MAX } from './watchlist.js';
 import { t as tr } from '../public/i18n.js';
 import { VERSION, compareVersions, updateMode, checkLatest, updateState, runUpdate } from './update.js';
@@ -397,6 +398,26 @@ app.get('/api/logs', superOnly, wrap((req, res) => {
   res.json({ categories: LOG_CATEGORIES, rows: rows.map((r) => ({ id: r.id, ts: r.ts, user: r.username || null, category: r.category, level: r.level, code: r.code, params: r.params, ip: isAdm ? r.ip : undefined })) });
 }));
 
+// ---------- price-level alerts ----------
+app.get('/api/levels', wrap((req, res) => res.json({ items: db.listLevels(req.user.id, req.query.instrument ? String(req.query.instrument) : null), max: MAX_ACTIVE_LEVELS })));
+app.post('/api/levels', wrap(async (req, res) => {
+  const uid = req.user.id, b = req.body || {}, id = String(b.instrument_id || '');
+  const inst = db.listInstruments(uid).find((i) => i.id === id);
+  if (!inst) throw bad('err.instrument');
+  const level = Number(b.level);
+  if (!Number.isFinite(level) || level <= 0) throw bad('err.level');
+  if (db.countActiveLevels(uid) >= MAX_ACTIVE_LEVELS) throw bad('err.levelLimit');
+  const q = await quoteFor(inst);
+  if (Math.abs(level - q.price) / q.price < 0.00005) throw bad('err.levelNow');
+  const way = level > q.price ? 'above' : 'below'; // the side the price is on now decides which crossing is waited for
+  db.addLevel(uid, { instrument_id: id, level, way, label: LEVEL_LABELS.includes(b.label) ? b.label : 'custom', note: String(b.note || '').trim().slice(0, 120) || null, ref_price: q.price });
+  res.status(201).json({ items: db.listLevels(uid, id), price: q.price });
+}));
+app.delete('/api/levels/:id', wrap((req, res) => {
+  if (!db.deleteLevel(req.user.id, req.params.id)) return res.status(404).json({ error: 'err.notFound' });
+  res.json({ ok: true });
+}));
+
 // ---------- watch list ----------
 const watchNow = (req) => { const m = getMarket(req.user.id); syncWatchlist(req.user.id, m); return m; };
 app.get('/api/watchlist', wrap((req, res) => { const m = watchNow(req); res.json(watchView(req.user.id, m)); }));
@@ -639,7 +660,8 @@ app.get('/api/instrument/:id', wrap(async (req, res) => {
   }
   chart.signals = signals;
   const w = db.getWatch(req.user.id, inst.id);
-  res.json({ instrument: inst, group, analysis, chart, tf, view, openBar, watch: w && !w.hidden ? { stage: w.stage } : null, updatedAt: inst.last_fetch_at, hasH4: allH4.length > 0, positions });
+  const levels = db.listLevels(req.user.id, inst.id, 10);
+  res.json({ instrument: inst, group, analysis, chart, tf, view, openBar, levels, watch: w && !w.hidden ? { stage: w.stage } : null, updatedAt: inst.last_fetch_at, hasH4: allH4.length > 0, positions });
 }));
 
 app.get('/api/status', wrap((req, res) => {
