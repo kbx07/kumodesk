@@ -320,6 +320,8 @@ test('server: setup, sign-in, roles, portfolio isolation, sharing, messages', as
   assert.equal((await bob('POST', '/ai/chat', { message: 'hi' })).body.error, 'err.aiOff');
   assert.equal((await alice('POST', '/ai/chat', { message: '   ' })).body.error, 'err.aiEmpty');
   assert.equal((await alice('POST', '/ai/actions/999/approve')).status, 404);
+  assert.equal((await alice('PUT', '/settings', { ai: { control: 'autonomous', maxAutoTrades: 99 } })).body.settings.ai.maxAutoTrades, 20); // capped
+  assert.equal((await alice('PUT', '/settings', { ai: { control: 'confirm', maxAutoTrades: 3 } })).body.settings.ai.control, 'confirm');
   await alice('PUT', '/settings', { ai: { openaiKey: '-' } });                                    // a dash removes the key
   assert.equal((await alice('GET', '/settings')).body.settings.ai.openaiKeySet, false);
   // Live trading: personal; only an https address, and only with the risk acknowledged

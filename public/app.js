@@ -1270,13 +1270,16 @@ async function viewSettings() {
       const hints = () => { dl.replaceChildren(...(aiModels[prov.value] || []).map((m) => h('option', { value: m }))); model.placeholder = aiDefaultModel[prov.value] || ''; };
       hints();
       const out = h('span', { class: 'small' });
+      const rules = h('div', { class: 'wide chksum chk-CAUTION', hidden: a.control !== 'autonomous' }, T('ai.autonomy.rules'));
       const keyField = (name, label) => field(T(label), h('input', { type: 'password', name, value: '', autocomplete: 'new-password', placeholder: a[name + 'Set'] ? T('set.keySaved') : '' }), a[name + 'Set'] ? T('set.keySaved.hint') : null);
       const f = h('form', { class: 'form' },
         h('label', { class: 'inline-check wide' }, h('input', { type: 'checkbox', name: 'enabled', checked: !!a.enabled }), T('ai.enabled')),
         field(T('ai.provider'), prov), field(T('ai.model'), model, T('ai.model.hint')), dl,
         keyField('anthropicKey', 'ai.key.anthropic'), keyField('openaiKey', 'ai.key.openai'),
-        field(T('ai.control'), h('select', { name: 'control' }, ['read', 'confirm', 'auto'].map((c) => h('option', { value: c, selected: c === a.control }, T('ai.control.' + c)))), T('ai.control.hint')),
+        field(T('ai.control'), h('select', { name: 'control', onchange: (e) => { rules.hidden = e.target.value !== 'autonomous'; } }, ['read', 'confirm', 'auto', 'autonomous'].map((c) => h('option', { value: c, selected: c === a.control }, T('ai.control.' + c)))), T('ai.control.hint')),
+        rules,
         field(T('ai.dailyLimit'), num('dailyLimit', a.dailyLimit ?? 60, { min: 1, max: 1000, step: 1 })),
+        field(T('ai.maxAutoTrades'), num('maxAutoTrades', a.maxAutoTrades ?? 3, { min: 0, max: 20, step: 1 }), T('ai.maxAutoTrades.hint')),
         h('label', { class: 'inline-check wide' }, h('input', { type: 'checkbox', name: 'allowUsers', checked: !!a.allowUsers }), T('ai.allowUsers')),
         h('label', { class: 'inline-check wide' }, h('input', { type: 'checkbox', name: 'autoRun', checked: !!a.autoRun }), T('ai.autoRun')),
         h('div', { class: 'wide sharerow' }, h('button', { class: 'btn primary' }, T('save')), h('button', { type: 'button', class: 'btn', onclick: async (e) => {
@@ -1287,7 +1290,7 @@ async function viewSettings() {
         } }, T('ai.test')), out));
       f.onsubmit = async (e) => {
         e.preventDefault(); const d = formData(f);
-        const body = { enabled: d.enabled === 'on', provider: d.provider, model: d.model, control: d.control, dailyLimit: Number(d.dailyLimit), allowUsers: d.allowUsers === 'on', autoRun: d.autoRun === 'on', anthropicKey: d.anthropicKey, openaiKey: d.openaiKey };
+        const body = { enabled: d.enabled === 'on', provider: d.provider, model: d.model, control: d.control, dailyLimit: Number(d.dailyLimit), maxAutoTrades: Number(d.maxAutoTrades), allowUsers: d.allowUsers === 'on', autoRun: d.autoRun === 'on', anthropicKey: d.anthropicKey, openaiKey: d.openaiKey };
         if (await save({ ai: body })) { await refreshFlags(); render(); }
       };
       return h('div', null, h('div', { class: 'card' }, h('h3', null, T('ai.title'), h('span', { class: 'badge' }, T('ai.exp'))), f),
@@ -1546,8 +1549,12 @@ async function viewAi() {
         h('div', { class: 'muted small' }, `${st.provider === 'openai' ? 'ChatGPT' : 'Claude'} · ${st.model} · ${T('ai.control.short.' + st.control)} · ${T('ai.usage', { requests: st.usage.requests, limit: st.usage.limit, tokens: st.usage.tokens_in + st.usage.tokens_out })}`)),
       st.pending.length ? h('div', { class: 'card aipending' }, h('h3', null, T('ai.pending')), st.pending.map((a) => row(a, h('span', { class: 'nowrap' },
         h('button', { class: 'btn sm primary', onclick: () => decide(a, 'approve') }, T('ai.approve')), ' ', h('button', { class: 'btn sm', onclick: () => decide(a, 'reject') }, T('ai.reject')))))) : '',
+      st.control === 'autonomous' ? h('div', { class: 'card chksum chk-CAUTION' }, h('b', null, T('ai.autonomy.on')), ' ', T('ai.autonomy.rules'),
+        isSuper() ? h('div', { style: 'margin-top:8px' }, h('button', { class: 'btn sm', onclick: async () => { if (!confirm(T('ai.stopAutonomy.confirm'))) return; try { await api('/settings', { method: 'PUT', body: { ai: { control: 'confirm' } } }); toast(T('ai.stopAutonomy.done')); await reload(); } catch (e) { toast(TE(e.message), true); } } }, T('ai.stopAutonomy'))) : null) : '',
       st.proposals.some((a) => a.status === 'proposed') ? h('div', { class: 'card' }, h('h3', null, T('ai.proposals')), st.proposals.filter((a) => a.status === 'proposed').map((a) => row(a, h('span', { class: 'nowrap' },
         h('button', { class: 'btn sm primary', onclick: () => decide(a, 'accept') }, T('ai.accept')), ' ', h('button', { class: 'btn sm', onclick: () => decide(a, 'dismiss') }, T('ai.dismiss')))))) : '',
+      st.proposals.some((a) => a.status === 'accepted') ? h('div', { class: 'card' }, h('h3', null, T('ai.accepted')), st.proposals.filter((a) => a.status === 'accepted').slice(0, 8).map((a) => row(a, h('span', { class: 'badge st-accepted' }, T(a.result?.auto ? 'ai.autoAccepted' : 'ai.status.accepted')))),
+        liveCfg?.enabled && liveCfg.brokerUrl ? h('a', { class: 'small', href: '#/live' }, T('nav.live')) : null) : '',
       h('div', { class: 'card aichat' }, h('div', { class: 'aimsgs' }, msgs.length ? msgs.map(bubble) : h('p', { class: 'muted' }, T('ai.chat.empty')),
         thinking ? h('div', { class: 'aimsg assistant' }, h('div', { class: 'muted' }, T('ai.thinking'))) : ''),
         h('div', { class: 'aiinput' }, input, h('div', { class: 'aibtns' }, h('button', { class: 'btn primary', disabled: busy, onclick: () => send(input) }, T('ai.send')),
@@ -1583,7 +1590,7 @@ async function viewLive() {
     }
   } catch { /* the list is optional here */ }
   if (aiOn) {
-    try { for (const p of (await api('/ai/state')).proposals.filter((x) => x.status === 'accepted')) { const inst = market?.instruments?.find((y) => y.id === p.args.id); items.push({ id: p.args.id, name: inst ? instName(inst) : p.args.id, dir: p.args.direction, price: p.args.price, stop: p.args.stop, risk: p.args.risk_pct, src: 'ai', note: p.args.rationale }); } } catch { /* optional */ }
+    try { for (const p of (await api('/ai/state')).proposals.filter((x) => x.status === 'accepted')) { const inst = market?.instruments?.find((y) => y.id === p.args.id); items.push({ id: p.args.id, name: inst ? instName(inst) : p.args.id, dir: p.args.direction, price: p.args.price, stop: p.args.stop, risk: p.args.risk_pct, src: p.result?.auto ? 'aiauto' : 'ai', note: p.args.rationale }); } } catch { /* optional */ }
   }
   const name = liveCfg.brokerName || new URL(liveCfg.brokerUrl).host;
   const row = (it) => h('div', { class: 'airow' }, h('div', { class: 'grow' }, h('b', null, it.id), ' ', dirBadge(it.dir), ' ', h('span', { class: 'small' }, `${fmtPrice(it.price)} · ${T('ticket.stop')} ${fmtPrice(it.stop)} · ${it.risk}%`),

@@ -2,13 +2,13 @@
 import crypto from 'node:crypto';
 import * as db from '../db.js';
 import { adapterFor, keyFor, AiError } from './providers.js';
-import { TOOLS, toolsFor, AUTO_OK, ToolError, runRead, validateWrite, applyWrite } from './tools.js';
+import { TOOLS, toolsFor, AUTO_OK, ToolError, runRead, validateWrite, applyWrite, autonomyCheck, announceDecision } from './tools.js';
 import { resolveLang } from '../../public/i18n.js';
 
 export const MAX_STEPS = 6;            // model requests per run
 export const MAX_WRITES_PER_RUN = 10;  // changes (applied, queued or proposed) per run
 const HISTORY = 12, RESULT_MAX = 8000;
-export const CONTROLS = ['read', 'confirm', 'auto'];
+export const CONTROLS = ['read', 'confirm', 'auto', 'autonomous'];
 const LANG_NAME = { pl: 'Polish', de: 'German', en: 'English' };
 
 /** Whether this user may use the agent right now. */
@@ -26,7 +26,7 @@ Rules:
 - Be honest about uncertainty. The algorithm's historical accuracy is modest (get_instrument reports it per instrument and class); never promise profit, and say so when a sample is too small.
 - Respect risk. A trade idea needs a stop from the plan, a risk within the user's limits and a clean pre-trade checklist. If the checklist has warnings, say what they are instead of hiding them.
 - Use write tools sparingly and only when they serve the request (in a daily review: curate the watch list, set useful price alerts). You cannot change settings, accounts, keys or positions. propose_trade only records an idea; the user decides.
-- Control level: ${control}. ${control === 'read' ? 'You have read-only tools.' : control === 'confirm' ? 'Every change you make waits for the user to approve it; say so briefly after you queue one.' : 'Changes to the watch list and alerts are applied at once; trade ideas always wait for the user.'}
+- Control level: ${control}. ${control === 'read' ? 'You have read-only tools.' : control === 'confirm' ? 'Every change you make waits for the user to approve it; say so briefly after you queue one.' : control === 'auto' ? 'Changes to the watch list and alerts are applied at once; trade ideas always wait for the user.' : 'Changes to the watch list and alerts are applied at once, and a trade idea you record is accepted without asking when it meets hard rules: a clean pre-trade checklist, a risk within the limits, no existing position in the instrument, and a daily cap. The user still places every order. Record an idea only if you would be comfortable seeing it executed, and say plainly when you are not sure.'}
 - Reply in ${LANG_NAME[lang] || 'English'}, concisely: short paragraphs or bullet lists, no tables.
 Today is ${date}.`;
 }
@@ -45,11 +45,14 @@ async function execCall(call, ctx, run) {
     const args = await validateWrite(call.name, call.input, ctx);
     const base = { tool: call.name, args, source: ctx.source };
     if (call.name === 'propose_trade') {
-      const id = db.addAiAction(ctx.userId, { ...base, status: 'proposed' });
-      run.actions.push({ id, tool: call.name, args, status: 'proposed' });
-      return { content: JSON.stringify({ ok: true, note: 'idea recorded for the user to review; nothing was executed' }) };
+      let status = 'proposed', result = null, why = null;
+      if (ctx.control === 'autonomous') { const v = autonomyCheck(args, ctx); if (v.ok) { status = 'accepted'; result = { auto: true }; } else why = v.reason; }
+      const id = db.addAiAction(ctx.userId, { ...base, status, result });
+      run.actions.push({ id, tool: call.name, args, status, result });
+      if (status === 'accepted') { announceDecision(ctx.userId, args); db.addLog({ user_id: ctx.userId, category: 'ai', code: 'ai.decided', params: { id: args.id, direction: args.direction } }); }
+      return { content: JSON.stringify({ ok: true, status, note: status === 'accepted' ? 'accepted automatically under the autonomy rules; the user will place the order' : `recorded for the user to review${why ? `; not accepted automatically: ${why}` : ''}; nothing was executed` }) };
     }
-    if (ctx.control === 'auto' && AUTO_OK.has(call.name)) {
+    if ((ctx.control === 'auto' || ctx.control === 'autonomous') && AUTO_OK.has(call.name)) {
       const result = await applyWrite(call.name, args, ctx);
       const id = db.addAiAction(ctx.userId, { ...base, status: 'done', result });
       run.actions.push({ id, tool: call.name, args, status: 'done', result });

@@ -810,6 +810,7 @@ app.put('/api/settings', wrap((req, res) => {
     if (a.control != null) { if (!AI_CONTROLS.includes(a.control)) throw bad('err.aiControl'); out.control = a.control; }
     if (a.model != null) { const m = String(a.model).trim(); if (m && !/^[A-Za-z0-9._:/-]{1,80}$/.test(m)) throw bad('err.aiModel'); out.model = m; }
     if (a.dailyLimit != null) out.dailyLimit = Math.max(1, Math.min(1000, Math.round(Number(a.dailyLimit)) || 60));
+    if (a.maxAutoTrades != null) out.maxAutoTrades = Math.max(0, Math.min(20, Math.round(Number(a.maxAutoTrades)) || 0));
     for (const k of AI_KEYS) {                                                       // keys are write-only: empty keeps, a dash removes
       if (a[k] === '-') out[k] = ''; else if (a[k]) out[k] = String(a[k]).trim();
     }

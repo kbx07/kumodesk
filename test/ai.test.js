@@ -4,7 +4,7 @@ import http from 'node:http';
 import * as db from '../server/db.js';
 import { hooks } from '../server/quote.js';
 import { runAgent, decideAction, dailyReview, testConnection, aiAvailable, systemPrompt, MAX_STEPS } from '../server/ai/agent.js';
-import { toolsFor, validateWrite } from '../server/ai/tools.js';
+import { toolsFor, validateWrite, hooks as toolHooks } from '../server/ai/tools.js';
 import { AiError } from '../server/ai/providers.js';
 
 db.openDb(':memory:');
@@ -163,4 +163,35 @@ test('ai: the daily review runs once a day, notes the user in the bell, and the 
   const t = await testConnection(db.getSettings().ai); assert.equal(t.ok, true); assert.equal(t.model, 'claude-opus-5-5');
   assert.equal(m.seen.at(-1).body.tools, undefined);                                                    // the test sends no tools
   m.close();
+});
+
+test('ai: the autonomous level accepts a trade idea only when every rule holds, and tells the user', async () => {
+  const day = new Date().toISOString().slice(0, 10);
+  const row = (id, o = {}) => ({ id, ok: true, dir: 'LONG', action: 'PLAY', grade: 'A', class: 'fx', date: day, close: 1.1, over: 'OK', ext: 0.4, plan: { params: { stop: 1.09 } }, levels: { atr: 0.006 }, funnel: [{ key: 'portfolio', status: 'PASS', code: 'funnel.portfolio.ok', params: {} }], ...o });
+  const stub = { instruments: [row('EURUSD'), row('GBPUSD'), row('USDJPY', { over: 'WARM', ext: 2.4 })], regime: { state: 'TREND' }, portfolio: { total: 0 } };
+  const keep = toolHooks.market; toolHooks.market = () => stub;
+  const idea = (id, extra = {}) => toolUse('propose_trade', { id, direction: 'LONG', stop: 1.0, risk_pct: 0.5, rationale: 'clean', ...extra }, 'tu_' + id + (extra.risk_pct || ''));
+  const run = async (calls) => {
+    const m = await mock((rec, n) => (n === 1 ? claude(calls, 'tool_use') : claude([{ type: 'text', text: 'Done.' }])));
+    process.env.KUMODESK_ANTHROPIC_BASE_URL = m.url; reset();
+    const r = await runAgent({ user: asUser(admin), text: 'decide' }); m.close(); return { r, back: m.seen[1].body.messages.at(-1).content };
+  };
+  setAi({ control: 'autonomous', maxAutoTrades: 1 });
+  const first = await run([idea('EURUSD'), idea('EURUSD', { risk_pct: 0.4 }), idea('GBPUSD'), idea('USDJPY')]);
+  assert.deepEqual(first.r.actions.map((a) => a.status), ['accepted', 'proposed', 'proposed', 'proposed']);
+  assert.match(first.back[1].content, /already accepted today/); assert.match(first.back[2].content, /daily cap of 1/); assert.match(first.back[3].content, /checklist is not clean/);
+  assert.equal(first.r.actions[0].result.auto, true);
+  const bell = db.listAlerts(20, admin.id).filter((a) => JSON.parse(a.message).code === 'alert.aiDecision'); assert.equal(bell.length, 1);
+  assert.equal(JSON.parse(bell[0].message).params.id, 'EURUSD');
+  assert.equal(db.listPositions(admin.id).length, 0);                                           // still no order and no position
+  // a cap of zero, and the other levels never accept by themselves
+  setAi({ control: 'autonomous', maxAutoTrades: 0 });
+  assert.equal((await run([idea('GBPUSD')])).r.actions[0].status, 'proposed');
+  setAi({ control: 'auto', maxAutoTrades: 5 });
+  assert.equal((await run([idea('GBPUSD')])).r.actions[0].status, 'proposed');
+  // the idea must agree with the analysis
+  setAi({ control: 'autonomous', maxAutoTrades: 5 });
+  const wrong = await run([toolUse('propose_trade', { id: 'GBPUSD', direction: 'SHORT', stop: 1.2, risk_pct: 0.5, rationale: 'x' }, 'tu_w')]);
+  assert.equal(wrong.r.actions[0].status, 'proposed'); assert.match(wrong.back[0].content, /against the current analysis/);
+  toolHooks.market = keep;
 });

@@ -2,10 +2,15 @@
 // Read tools look things up; write tools change the watch list and price alerts, and propose_trade records an idea for the user to decide on.
 import * as db from '../db.js';
 import { getMarket } from '../runner.js';
+import { pushAlerts } from '../push.js';
+import { fmtPrice } from '../../public/i18n.js';
 import { classifyWatch, STAGES, MAX_ITEMS, watchView } from '../watchlist.js';
 import { userChecklist } from '../checklist-user.js';
 import { quoteFor } from '../quote.js';
 import { MAX_ACTIVE_PER_USER } from '../levels.js';
+
+/** Where market data comes from; replaceable in tests. */
+export const hooks = { market: (userId) => getMarket(userId) };
 
 export class ToolError extends Error {}
 const bad = (msg) => new ToolError(msg);
@@ -46,7 +51,7 @@ const brief = (a) => ({ id: a.id, name: a.name, dir: a.dir, grade: a.grade, acti
 
 // ---------- reading ----------
 function overview(ctx) {
-  const m = getMarket(ctx.userId);
+  const m = hooks.market(ctx.userId);
   if (m.empty || !m.instruments) return { note: 'No market data yet: the user has to download data first.' };
   const by = Object.fromEntries(m.instruments.map((a) => [a.id, a]));
   return { asOf: m.generatedAt, mode: m.mode, exec: m.exec, regime: m.regime?.state, climate: m.climate?.mood, matrixScore: m.matrix?.score, grades: m.counts,
@@ -54,7 +59,7 @@ function overview(ctx) {
     trade: m.ranking.map((id) => by[id]).filter((a) => a?.action === 'PLAY').slice(0, 10).map(brief), primary: m.primary || null };
 }
 function instrument(ctx, id) {
-  const inst = instOf(ctx, id), m = getMarket(ctx.userId), a = m.instruments?.find((x) => x.id === inst.id);
+  const inst = instOf(ctx, id), m = hooks.market(ctx.userId), a = m.instruments?.find((x) => x.id === inst.id);
   if (!a?.ok) return { id: inst.id, note: 'No analysis: the instrument is switched off or has too little data.' };
   const w = db.getWatch(ctx.userId, inst.id), ck = userChecklist(ctx.userId, a, m);
   return { ...brief(a), class: a.class, align: a.align, symmetry: a.sym, risk: a.risk, extAtr: a.ext, levels: a.levels, planCode: a.plan?.code, failedAt: a.failedAt || null,
@@ -70,7 +75,7 @@ const readers = {
     return db.listInstruments(ctx.userId).filter((i) => i.enabled && (i.id.toLowerCase().includes(q) || String(i.name).toLowerCase().includes(q))).slice(0, 15).map((i) => ({ id: i.id, name: i.name, class: i.class, category: i.category }));
   },
   get_instrument: (ctx, { id }) => instrument(ctx, id),
-  list_watchlist: (ctx) => watchView(ctx.userId, getMarket(ctx.userId)).items.map((i) => ({ id: i.instrument_id, stage: i.stage, dir: i.dir, source: i.source, since: i.since, note: i.note, grade: i.analysis?.grade, action: i.analysis?.action })),
+  list_watchlist: (ctx) => watchView(ctx.userId, hooks.market(ctx.userId)).items.map((i) => ({ id: i.instrument_id, stage: i.stage, dir: i.dir, source: i.source, since: i.since, note: i.note, grade: i.analysis?.grade, action: i.analysis?.action })),
   list_positions: (ctx) => db.listPositions(ctx.userId).map((p) => ({ id: p.id, instrument: p.instrument_id, direction: p.direction, riskPct: p.risk_pct, entry: p.entry, stop: p.stop, opened: p.opened, advice: p.advice?.action ?? null })),
   list_alerts: (ctx) => db.listLevels(ctx.userId).map((x) => ({ id: x.id, instrument: x.instrument_id, level: x.level, way: x.way, note: x.note, created: x.created, triggered: x.triggered, triggerPrice: x.trigger_price })),
 };
@@ -97,7 +102,7 @@ export async function validateWrite(name, input, ctx) {
       if (!Number.isFinite(risk) || risk <= 0 || risk > cap) throw bad(`risk_pct must be above 0 and at most ${cap} (the user's per-position limit)`);
       const price = (await quoteFor(inst)).price;
       if (i.direction === 'LONG' ? stop >= price : stop <= price) throw bad('the stop is on the wrong side of the current price');
-      const a = getMarket(ctx.userId).instruments?.find((x) => x.id === inst.id);
+      const a = hooks.market(ctx.userId).instruments?.find((x) => x.id === inst.id);
       return { id: inst.id, direction: i.direction, stop, risk_pct: risk, price, rationale: text(i.rationale, 400), grade: a?.grade ?? null, action: a?.action ?? null };
     }
     default: throw bad(`unknown tool ${name}`);
@@ -110,7 +115,7 @@ export async function applyWrite(name, args, ctx) {
     case 'watch_add': {
       const inst = instOf(ctx, args.id), cur = db.getWatch(uid, inst.id), live = cur && !cur.hidden ? cur : null;
       if (!live && db.countWatch(uid) >= MAX_ITEMS) throw bad('the watch list is full');
-      const a = getMarket(uid).instruments?.find((x) => x.id === inst.id);
+      const a = hooks.market(uid).instruments?.find((x) => x.id === inst.id);
       const stage = args.stage || live?.stage || classifyWatch(a) || 'promising';
       db.putWatch(uid, { instrument_id: inst.id, stage, dir: a?.ok && a.dir !== 'NEUTRAL' ? a.dir : live?.dir ?? null, source: 'ai', hidden: false, added: live?.added || ts, since: live && live.stage === stage ? live.since : ts,
         seen_date: a?.date ?? null, misses: 0, note: args.note ?? live?.note ?? null, trail: [...(live?.trail || []), ...(live && live.stage === stage ? [] : [{ stage, ts, why: 'ai' }])] });
@@ -150,4 +155,40 @@ export async function runRead(name, input, ctx) {
   const fn = readers[name];
   if (!fn) throw bad(`unknown tool ${name}`);
   return fn(ctx, input || {});
+}
+
+// ---------- the "autonomous" level: ideas that meet every rule are accepted without asking ----------
+export const MAX_AUTO_TRADES_DEFAULT = 3;
+const today = () => new Date().toISOString().slice(0, 10);
+/**
+ * Whether a trade idea may be accepted automatically. All of these must hold:
+ *  - the pre-trade checklist is clean (no warning, no blocker) and the decision is "trade",
+ *  - no open position and no accepted idea in the same instrument,
+ *  - fewer than the daily cap of automatic acceptances,
+ *  - the risk already open plus the risk accepted today plus this idea stays within the user's total limit.
+ */
+export function autonomyCheck(args, ctx) {
+  const ai = db.getSettings().ai || {}, cap = Number.isFinite(Number(ai.maxAutoTrades)) ? Number(ai.maxAutoTrades) : MAX_AUTO_TRADES_DEFAULT;
+  if (cap <= 0) return { ok: false, reason: 'automatic acceptance is switched off (daily cap 0)' };
+  const m = hooks.market(ctx.userId), a = m.instruments?.find((x) => x.id === args.id);
+  const ck = a?.ok ? userChecklist(ctx.userId, a, m) : null;
+  if (!ck) return { ok: false, reason: 'no clean analysis for this instrument' };
+  if (ck.verdict !== 'READY') return { ok: false, reason: `the pre-trade checklist is not clean (${ck.verdict})` };
+  if (a.dir !== args.direction) return { ok: false, reason: 'the idea goes against the current analysis direction' };
+  if (db.listPositions(ctx.userId).some((p) => p.instrument_id === args.id)) return { ok: false, reason: 'the user already holds a position in this instrument' };
+  const accepted = db.listAiActions(ctx.userId, { statuses: ['accepted'], limit: 200 });
+  if (accepted.some((x) => x.args.id === args.id && x.result?.auto && x.ts.slice(0, 10) === today())) return { ok: false, reason: 'already accepted today' };
+  const todays = accepted.filter((x) => x.result?.auto && x.ts.slice(0, 10) === today());
+  if (todays.length >= cap) return { ok: false, reason: `the daily cap of ${cap} automatic acceptances is used up` };
+  const limit = db.getSettings(ctx.userId).risk?.maxTotal ?? 5;
+  const used = (m.portfolio?.total ?? 0) + todays.reduce((t, x) => t + (x.args.risk_pct || 0), 0);
+  if (used + args.risk_pct > limit) return { ok: false, reason: `it would take the total risk above the ${limit}% limit` };
+  return { ok: true };
+}
+/** Tells the user, by bell and push, that the agent decided something. */
+export function announceDecision(userId, args) {
+  const params = { id: args.id, direction: args.direction, stop: fmtPrice(args.stop), risk: args.risk_pct };
+  const alert = { type: 'AI', severity: 'MED', user_id: userId, instrument_id: args.id, code: 'alert.aiDecision', params };
+  db.saveAlerts([{ ...alert, message: JSON.stringify({ code: alert.code, params }) }]);
+  pushAlerts([alert]);
 }
