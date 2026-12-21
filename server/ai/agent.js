@@ -137,6 +137,7 @@ export async function decideAction(user, id, decision) {
 
 // ---------- asynchronous runs (a reply can take a minute, longer than most reverse proxies wait) ----------
 const runs = new Map();
+export const WATCH_PROMPT = 'The user pressed "Analyse now". Go through every instrument currently on the watch list (all three columns: promising, checking, to play). For each one read its details and pre-trade checklist, then say in one or two sentences whether to play it now, wait, or drop it, and why. Move an instrument to another column only if the evidence clearly says so. Propose a trade only if its checklist is clean. End with a short ranking of what deserves attention first.';
 export function startRun(user, text) {
   for (const r of runs.values()) if (r.userId === user.id && r.status === 'running') throw new AiError('err.aiBusy');
   for (const [k, r] of runs) if (Date.now() - r.startedAt > 15 * 60000) runs.delete(k);

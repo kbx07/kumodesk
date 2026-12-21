@@ -588,10 +588,24 @@ function aiSwitchCard() {
     try { await api('/settings', { method: 'PUT', body: { aiuse: { on: !aiUse } } }); await refreshFlags(); render(); }
     catch (err) { toast(TE(err.message), true); e.target.disabled = false; }
   };
+  const analyseNow = async (e) => {
+    const b = e.target; b.disabled = true; b.textContent = T('aiuse.analysing');
+    try {
+      const { run } = await api('/ai/analyze', { method: 'POST' });
+      let r = null;
+      for (let i = 0; i < 160 && !r; i++) {
+        await sleep(1500);
+        const s = await api(`/ai/runs/${run}`);
+        if (s.status === 'done') r = s.result; else if (s.status === 'error') throw new Error(s.error.code);
+      }
+      if (!r) throw new Error('err.aiProvider');
+      await loadMarket(); location.hash = '#/ai'; render();
+    } catch (err) { toast(TE(err.message), true); b.disabled = false; b.textContent = T('aiuse.analyse'); }
+  };
   const draw = (st) => box.replaceChildren(
     h('div', { class: 'grow' }, h('div', { class: 'aititle' }, h('span', { class: `dot ${aiUse ? 'good' : ''}` }), h('b', null, T(aiUse ? 'aiuse.on' : 'aiuse.off')), h('span', { class: 'badge' }, T('ai.exp'))),
       h('div', { class: 'muted small' }, aiUse && st ? T('aiuse.sub.on', { provider: st.provider === 'openai' ? 'ChatGPT' : 'Claude', model: st.model, control: T('ai.control.short.' + st.control) }) : aiUse ? '' : T('aiuse.sub.off'))),
-    h('div', { class: 'aiswitch-btns' }, aiUse ? h('a', { class: 'btn', href: '#/ai' }, T('aiuse.open')) : null, h('button', { class: `btn big${aiUse ? '' : ' primary'}`, onclick: toggle }, T(aiUse ? 'aiuse.stop' : 'aiuse.use'))));
+    h('div', { class: 'aiswitch-btns' }, aiUse ? h('button', { class: 'btn primary', onclick: analyseNow }, T('aiuse.analyse')) : null, aiUse ? h('a', { class: 'btn', href: '#/ai' }, T('aiuse.open')) : null, h('button', { class: `btn big${aiUse ? '' : ' primary'}`, onclick: toggle }, T(aiUse ? 'aiuse.stop' : 'aiuse.use'))));
   draw(null);
   if (aiUse) api('/ai/state').then(draw).catch(() => {});
   return box;

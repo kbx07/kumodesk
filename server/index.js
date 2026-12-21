@@ -19,7 +19,7 @@ import { vapidPublicKey, pushToUser } from './push.js';
 import { updateSignals, signalStats, signalsBusy } from './signals.js';
 import { userChecklist } from './checklist-user.js';
 import { quoteFor } from './quote.js';
-import { aiAvailable, aiActive, startRun, getRun, decideAction, testConnection, CONTROLS as AI_CONTROLS, dailyReview } from './ai/agent.js';
+import { aiAvailable, aiActive, startRun, getRun, decideAction, testConnection, CONTROLS as AI_CONTROLS, dailyReview, WATCH_PROMPT } from './ai/agent.js';
 import { PROVIDER_IDS as AI_PROVIDERS, MODEL_HINTS as AI_MODEL_HINTS, DEFAULT_MODEL as AI_DEFAULT_MODEL, AiError } from './ai/providers.js';
 import { LEVEL_LABELS, MAX_ACTIVE_PER_USER as MAX_ACTIVE_LEVELS } from './levels.js';
 import { syncWatchlist, watchView, classifyWatch, STAGES as WATCH_STAGES, MAX_ITEMS as WATCH_MAX } from './watchlist.js';
@@ -443,6 +443,10 @@ app.post('/api/ai/chat', aiOnly, wrap((req, res) => {
   if (!text) throw bad('err.aiEmpty');
   if (!aiActive(req.user)) throw bad('err.aiUserOff');
   try { res.status(202).json({ run: startRun(req.user, text) }); } catch (e) { aiFail(res, e); }
+}));
+app.post('/api/ai/analyze', aiOnly, wrap((req, res) => {
+  if (!aiActive(req.user)) throw bad('err.aiUserOff');
+  try { res.status(202).json({ run: startRun(req.user, WATCH_PROMPT) }); } catch (e) { aiFail(res, e); }
 }));
 app.get('/api/ai/runs/:id', aiOnly, wrap((req, res) => {
   const r = getRun(req.user.id, req.params.id);
