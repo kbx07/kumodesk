@@ -237,6 +237,7 @@ export const DEFAULT_SETTINGS = {
   risk: { maxTotal: 5, maxCurrency: 2.5, maxPosition: 1.5 },
   capital: { start: 0, currency: 'EUR', defaultRisk: 1 },
   appearance: { theme: 'normal', accent: '', loginBg: 'aurora', appBg: 'default', custom: {} }, // server-wide: only loginBg is still used
+  watch: { auto: true },                                                                         // personal: the watch list fills itself
   look: { theme: 'normal', accent: '', appBg: 'default', custom: {} },                           // personal: theme, accent colour, own figures
   notify: {
     mode: 'report',             // off | alerts | report

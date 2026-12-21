@@ -173,6 +173,10 @@ export function openDb(file) {
   db.exec('CREATE TABLE IF NOT EXISTS play_marks (instrument_id TEXT NOT NULL, date TEXT NOT NULL, dir TEXT NOT NULL, grade TEXT, PRIMARY KEY (instrument_id, date))');
   addColumn('play_marks', 'entry', 'REAL');
   addColumn('play_marks', 'stop', 'REAL');
+  // watch list: three columns (promising → verifying → play), per user
+  db.exec(`CREATE TABLE IF NOT EXISTS watchlist (user_id INTEGER NOT NULL, instrument_id TEXT NOT NULL, stage TEXT NOT NULL, dir TEXT,
+    source TEXT NOT NULL DEFAULT 'auto', hidden INTEGER NOT NULL DEFAULT 0, added TEXT NOT NULL, since TEXT NOT NULL,
+    seen_date TEXT, misses INTEGER NOT NULL DEFAULT 0, note TEXT, trail TEXT NOT NULL DEFAULT '[]', PRIMARY KEY (user_id, instrument_id))`);
   // since which candle each funnel stage has its current result (from the day-by-day replay of the market, shared)
   db.exec('CREATE TABLE IF NOT EXISTS stage_hist (instrument_id TEXT NOT NULL, stage TEXT NOT NULL, status TEXT NOT NULL, since TEXT NOT NULL, PRIMARY KEY (instrument_id, stage))');
   // when each funnel stage of an instrument last changed its status, per user
@@ -269,7 +273,7 @@ function deepMerge(base, over) {
 }
 
 /** A user's personal settings (capital, risk limits) layered over the global ones. */
-export const PERSONAL_KEYS = ['capital', 'risk', 'look'];
+export const PERSONAL_KEYS = ['capital', 'risk', 'look', 'watch'];
 
 export function getSettings(userId = null) {
   const rows = db.prepare('SELECT key, value FROM settings').all();
@@ -390,6 +394,7 @@ export function deleteInstrument(id) {
   db.prepare('DELETE FROM stage_log WHERE instrument_id = ?').run(id);
   db.prepare('DELETE FROM play_marks WHERE instrument_id = ?').run(id);
   db.prepare('DELETE FROM stage_hist WHERE instrument_id = ?').run(id);
+  db.prepare('DELETE FROM watchlist WHERE instrument_id = ?').run(id);
   db.prepare('DELETE FROM instruments WHERE id = ?').run(id);
 }
 export function markFetch(id, error) {
@@ -548,6 +553,7 @@ export function deleteUser(id) {
   db.prepare('DELETE FROM invites WHERE user_id = ?').run(id);
   db.prepare('DELETE FROM user_instruments WHERE user_id = ?').run(id);
   db.prepare('DELETE FROM stage_log WHERE user_id = ?').run(id);
+  db.prepare('DELETE FROM watchlist WHERE user_id = ?').run(id);
   db.prepare('DELETE FROM snapshots WHERE user_id = ?').run(id);
   db.prepare('UPDATE instruments SET owner_id = NULL WHERE owner_id = ?').run(id);
   db.prepare('DELETE FROM auth_sessions WHERE user_id = ?').run(id);
@@ -735,6 +741,18 @@ export function recordStages(userId, instruments, ts = new Date().toISOString())
   } catch (e) { db.exec('ROLLBACK'); throw e; }
 }
 export const stagesOf = (userId, id) => db.prepare('SELECT stage, status, since, initial FROM stage_log WHERE user_id = ? AND instrument_id = ?').all(userId, id);
+// ---------- watch list ----------
+const parseWatch = (r) => r && ({ ...r, hidden: !!r.hidden, trail: safeJson(r.trail, []) });
+export const listWatch = (userId) => db.prepare('SELECT * FROM watchlist WHERE user_id = ? ORDER BY since DESC').all(userId).map(parseWatch);
+export const getWatch = (userId, id) => parseWatch(db.prepare('SELECT * FROM watchlist WHERE user_id = ? AND instrument_id = ?').get(userId, id));
+export function putWatch(userId, w) {
+  db.prepare(`INSERT INTO watchlist (user_id, instrument_id, stage, dir, source, hidden, added, since, seen_date, misses, note, trail) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT(user_id, instrument_id) DO UPDATE SET stage = excluded.stage, dir = excluded.dir, source = excluded.source, hidden = excluded.hidden,
+      added = excluded.added, since = excluded.since, seen_date = excluded.seen_date, misses = excluded.misses, note = excluded.note, trail = excluded.trail`)
+    .run(userId, w.instrument_id, w.stage, w.dir ?? null, w.source || 'auto', w.hidden ? 1 : 0, w.added, w.since, w.seen_date ?? null, w.misses || 0, w.note ?? null, JSON.stringify((w.trail || []).slice(-12)));
+}
+export const deleteWatch = (userId, id) => db.prepare('DELETE FROM watchlist WHERE user_id = ? AND instrument_id = ?').run(userId, id);
+export const countWatch = (userId) => db.prepare('SELECT COUNT(*) n FROM watchlist WHERE user_id = ? AND hidden = 0').get(userId).n;
 export const allStageHist = () => db.prepare('SELECT instrument_id, stage, status FROM stage_hist').all();
 export const setStageHist = (id, stage, status, since) => db.prepare(`INSERT INTO stage_hist (instrument_id, stage, status, since) VALUES (?,?,?,?)
   ON CONFLICT(instrument_id, stage) DO UPDATE SET status = excluded.status, since = excluded.since`).run(id, stage, status, since);

@@ -280,6 +280,22 @@ test('server: setup, sign-in, roles, portfolio isolation, sharing, messages', as
   assert.equal((await alice('GET', '/settings')).body.settings.data.eodhdKeySet, true);
   await alice('PUT', '/settings', { data: { eodhdKey: '-' } });                        // a dash removes it
   assert.equal((await alice('GET', '/settings')).body.settings.data.eodhdKeySet, false);
+  // watch list: personal, by hand add / move / note / remove
+  assert.equal((await bob('GET', '/watchlist')).body.items.length, 0);
+  assert.equal((await bob('POST', '/watchlist', { instrument_id: 'NOPE' })).status, 400);
+  const added = await bob('POST', '/watchlist', { instrument_id: 'EURUSD', stage: 'verifying' });
+  assert.equal(added.status, 201); assert.equal(added.body.items[0].stage, 'verifying'); assert.equal(added.body.items[0].source, 'manual');
+  assert.equal((await bob('PUT', '/watchlist/EURUSD', { stage: 'nonsense' })).status, 400);
+  const moved = await bob('PUT', '/watchlist/EURUSD', { stage: 'play', note: '  wait for the retest  ' });
+  assert.equal(moved.body.items[0].stage, 'play'); assert.equal(moved.body.items[0].note, 'wait for the retest');
+  assert.deepEqual(moved.body.items[0].trail.map((t) => t.stage), ['verifying', 'play']);
+  assert.equal((await alice('GET', '/watchlist')).body.items.length, 0);                // someone else's list is separate
+  assert.equal((await alice('PUT', '/watchlist/EURUSD', { stage: 'play' })).status, 404);
+  assert.equal((await bob('GET', `/instrument/EURUSD`)).body.watch.stage, 'play');
+  assert.equal((await bob('PUT', '/settings', { watch: { auto: false } })).status, 200);
+  assert.equal((await bob('GET', '/watchlist')).body.auto, false);
+  assert.equal((await bob('DELETE', '/watchlist/EURUSD')).body.items.length, 0);
+  assert.equal((await bob('DELETE', '/watchlist/EURUSD')).status, 404);
   // presence: who is online and on which device
   const me1 = people.find((u) => u.username === 'carol');
   assert.equal(me1.online, true); assert.equal(me1.devices.length, 1); assert.ok(me1.lastSeen);

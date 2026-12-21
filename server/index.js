@@ -17,6 +17,7 @@ import * as totp from './totp.js';
 import QRCode from 'qrcode';
 import { vapidPublicKey, pushToUser } from './push.js';
 import { updateSignals, signalStats, signalsBusy } from './signals.js';
+import { syncWatchlist, watchView, classifyWatch, STAGES as WATCH_STAGES, MAX_ITEMS as WATCH_MAX } from './watchlist.js';
 import { t as tr } from '../public/i18n.js';
 import { VERSION, compareVersions, updateMode, checkLatest, updateState, runUpdate } from './update.js';
 import { isValidTimezone, hhmmToMinutes, nextRun, localParts, isBarClosed } from './timeutil.js';
@@ -396,6 +397,41 @@ app.get('/api/logs', superOnly, wrap((req, res) => {
   res.json({ categories: LOG_CATEGORIES, rows: rows.map((r) => ({ id: r.id, ts: r.ts, user: r.username || null, category: r.category, level: r.level, code: r.code, params: r.params, ip: isAdm ? r.ip : undefined })) });
 }));
 
+// ---------- watch list ----------
+const watchNow = (req) => { const m = getMarket(req.user.id); syncWatchlist(req.user.id, m); return m; };
+app.get('/api/watchlist', wrap((req, res) => { const m = watchNow(req); res.json(watchView(req.user.id, m)); }));
+app.post('/api/watchlist', wrap((req, res) => {
+  const uid = req.user.id, id = String(req.body?.instrument_id || '');
+  if (!db.listInstruments(uid).some((i) => i.id === id)) throw bad('err.instrument');
+  const cur = db.getWatch(uid, id);
+  if (!cur && db.countWatch(uid) >= WATCH_MAX) throw bad('err.watchLimit');
+  const m = getMarket(uid), a = m.instruments?.find((x) => x.id === id);
+  const stage = WATCH_STAGES.includes(req.body?.stage) ? req.body.stage : (classifyWatch(a) || 'promising');
+  const ts = new Date().toISOString(), live = cur && !cur.hidden ? cur : null;
+  db.putWatch(uid, { instrument_id: id, stage, dir: a?.ok && a.dir !== 'NEUTRAL' ? a.dir : null, source: 'manual', hidden: false, added: live?.added || ts, since: live && live.stage === stage ? live.since : ts,
+    seen_date: a?.date ?? null, misses: 0, note: live?.note ?? null, trail: [...(live?.trail || []), ...(live && live.stage === stage ? [] : [{ stage, ts, why: 'manual' }])] });
+  res.status(201).json(watchView(uid, m));
+}));
+app.put('/api/watchlist/:id', wrap((req, res) => {
+  const uid = req.user.id, cur = db.getWatch(uid, req.params.id);
+  if (!cur || cur.hidden) return res.status(404).json({ error: 'err.notFound' });
+  const b = req.body || {}, ts = new Date().toISOString(), row = { ...cur, source: 'manual' }; // a hand-made change takes the entry off automatic control
+  if (b.stage != null) {
+    if (!WATCH_STAGES.includes(b.stage)) throw bad('err.stage');
+    if (b.stage !== cur.stage) { row.stage = b.stage; row.since = ts; row.trail = [...cur.trail, { stage: b.stage, ts, why: 'manual' }]; }
+  }
+  if (b.note !== undefined) row.note = String(b.note || '').trim().slice(0, 200) || null;
+  db.putWatch(uid, row);
+  res.json(watchView(uid, getMarket(uid)));
+}));
+app.delete('/api/watchlist/:id', wrap((req, res) => {
+  const uid = req.user.id, cur = db.getWatch(uid, req.params.id);
+  if (!cur) return res.status(404).json({ error: 'err.notFound' });
+  if (cur.source === 'auto') db.putWatch(uid, { ...cur, hidden: true }); // an automatic entry is hidden, not forgotten, so it does not come straight back
+  else db.deleteWatch(uid, cur.instrument_id);
+  res.json(watchView(uid, getMarket(uid)));
+}));
+
 // ---------- portfolio sharing ----------
 app.get('/api/shares', wrap((req, res) => res.json({ viewers: db.sharesOf(req.user.id), sharedWithMe: db.sharedWith(req.user.id) })));
 app.put('/api/shares', wrap((req, res) => {
@@ -599,7 +635,8 @@ app.get('/api/instrument/:id', wrap(async (req, res) => {
     if ((state[inst.id] || null) !== analysis.dir && !signals.some((x) => x.date === analysis.date)) signals.push({ date: analysis.date, dir: analysis.dir, grade: analysis.grade ?? null });
   }
   chart.signals = signals;
-  res.json({ instrument: inst, group, analysis, chart, tf, view, openBar, updatedAt: inst.last_fetch_at, hasH4: allH4.length > 0, positions });
+  const w = db.getWatch(req.user.id, inst.id);
+  res.json({ instrument: inst, group, analysis, chart, tf, view, openBar, watch: w && !w.hidden ? { stage: w.stage } : null, updatedAt: inst.last_fetch_at, hasH4: allH4.length > 0, positions });
 }));
 
 app.get('/api/status', wrap((req, res) => {
@@ -692,6 +729,7 @@ app.put('/api/settings', wrap((req, res) => {
     if (l.accent != null && l.accent !== '' && !ACCENTS.includes(l.accent)) throw bad('err.background');
     delete l.custom; // images change only through file upload
   }
+  if (patch.watch) patch.watch = { auto: !!patch.watch.auto };
   if (patch.risk) for (const k of ['maxTotal', 'maxCurrency', 'maxPosition']) if (patch.risk[k] != null) { const v = Number(patch.risk[k]); if (!(v > 0 && v <= 100)) throw bad('err.riskPct'); patch.risk[k] = v; }
   if (patch.smtp) {
     if (!patch.smtp.pass && !patch.smtp.clearPass) delete patch.smtp.pass;

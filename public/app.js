@@ -396,6 +396,64 @@ function tile(key, value, sub, tone, pct, extra) {
     pct != null ? h('div', { class: 'meter' }, h('i', { style: `width:${Math.max(3, Math.min(100, pct))}%` })) : null);
 }
 
+// ---------- WATCH LIST ----------
+const WATCH_STAGES = ['promising', 'verifying', 'play'];
+/** The list of instruments being followed, in three columns: promising → verifying → play. */
+function watchCard() {
+  const card = h('div', { class: 'card watchcard' }, h('h3', null, T('watch.title')), h('p', { class: 'muted' }, T('loading')));
+  let d = null, adding = false;
+  const apply = (next) => { d = next; draw(); };
+  const call = async (method, path, body) => { try { apply(await api(path, { method, body })); } catch (e) { toast(TE(e.message), true); } };
+  const move = (it, stage) => call('PUT', `/watchlist/${encodeURIComponent(it.instrument_id)}`, { stage });
+  const trail = (it) => (it.trail || []).map((x) => `${T('watch.stage.' + x.stage)} · ${fmtTs(x.ts)}`).join('\n');
+  const item = (it) => {
+    const an = it.analysis, i = WATCH_STAGES.indexOf(it.stage);
+    return h('div', { class: 'witem', draggable: 'true', title: trail(it), ondragstart: (e) => { e.dataTransfer.setData('text/plain', it.instrument_id); e.dataTransfer.effectAllowed = 'move'; } },
+      h('div', { class: 'wtop' }, h('a', { class: 'wsym', href: `#/i/${encodeURIComponent(it.instrument_id)}` }, it.instrument_id), an ? dirBadge(an.dir) : null, an ? gradeBox(an.grade) : null,
+        h('span', { class: 'wbtns' },
+          i > 0 ? h('button', { class: 'wbtn', title: T('watch.left'), 'aria-label': T('watch.left'), onclick: () => move(it, WATCH_STAGES[i - 1]) }, '◀') : null,
+          i < 2 ? h('button', { class: 'wbtn', title: T('watch.right'), 'aria-label': T('watch.right'), onclick: () => move(it, WATCH_STAGES[i + 1]) }, '▶') : null,
+          h('button', { class: 'wbtn', title: T('watch.note'), 'aria-label': T('watch.note'), onclick: () => { const v = prompt(T('watch.note'), it.note || ''); if (v !== null) call('PUT', `/watchlist/${encodeURIComponent(it.instrument_id)}`, { note: v }); } }, '✎'),
+          h('button', { class: 'wbtn', title: T('watch.remove'), 'aria-label': T('watch.remove'), onclick: () => call('DELETE', `/watchlist/${encodeURIComponent(it.instrument_id)}`) }, '✕'))),
+      it.name && it.name !== it.instrument_id ? h('div', { class: 'muted small clip' }, it.name) : null,
+      an ? h('div', { class: 'small' }, `${fmtPrice(an.close)} · ${signed(an.changePct, 2)}% · ${T('col.op')} ${an.op}`) : h('div', { class: 'muted small' }, T('watch.nodata')),
+      h('div', { class: 'muted small' }, T('watch.since', { ts: fmtTs(it.since) }), ' · ', h('span', { class: 'badge' }, T(it.source === 'auto' ? 'watch.src.auto' : 'watch.src.manual'))),
+      it.note ? h('div', { class: 'wnote small' }, it.note) : null);
+  };
+  const column = (stage) => {
+    const list = d.items.filter((x) => x.stage === stage);
+    const col = h('div', { class: `wcol w-${stage}` },
+      h('div', { class: 'wcol-head' }, h('b', null, T('watch.stage.' + stage)), h('span', { class: 'badge' }, String(list.length))),
+      h('div', { class: 'muted small' }, T('watch.stage.' + stage + '.sub')),
+      h('div', { class: 'wcol-body' }, list.length ? list.map(item) : h('p', { class: 'muted small' }, T('watch.empty'))));
+    col.ondragover = (e) => { e.preventDefault(); col.classList.add('over'); };
+    col.ondragleave = () => col.classList.remove('over');
+    col.ondrop = (e) => { e.preventDefault(); col.classList.remove('over'); const id = e.dataTransfer.getData('text/plain'); const it = d.items.find((x) => x.instrument_id === id); if (it && it.stage !== stage) move(it, stage); };
+    return col;
+  };
+  const addForm = () => {
+    const have = new Set(d.items.map((x) => x.instrument_id));
+    const opts = (market?.instruments || []).filter((a) => !have.has(a.id)).sort((x, y) => x.id.localeCompare(y.id));
+    const dl = h('datalist', { id: 'watch-instruments' }, opts.map((a) => h('option', { value: a.id }, a.class === 'fx' ? a.id : instName(a))));
+    const inp = h('input', { type: 'text', name: 'instrument', list: 'watch-instruments', placeholder: T('watch.add.placeholder'), autocomplete: 'off', required: true, style: 'width:180px' });
+    const sel = h('select', { name: 'stage', style: 'width:auto' }, h('option', { value: '' }, T('watch.add.auto')), WATCH_STAGES.map((s) => h('option', { value: s }, T('watch.stage.' + s))));
+    const f = h('form', { class: 'sharerow wadd' }, inp, dl, sel, h('button', { class: 'btn sm primary' }, T('watch.add')), h('button', { type: 'button', class: 'btn sm', onclick: () => { adding = false; draw(); } }, T('cancel')));
+    f.onsubmit = (e) => { e.preventDefault(); const id = inp.value.trim().toUpperCase(); if (!opts.some((a) => a.id.toUpperCase() === id)) { toast(T('watch.add.unknown'), true); return; } adding = false; call('POST', '/watchlist', { instrument_id: opts.find((a) => a.id.toUpperCase() === id).id, stage: sel.value || undefined }); };
+    return f;
+  };
+  function draw() {
+    card.replaceChildren(
+      h('h3', null, T('watch.title'), h('span', { class: 'sharerow' },
+        h('label', { class: 'inline-check small', title: T('watch.auto.tip') }, h('input', { type: 'checkbox', checked: d.auto, onchange: async (e) => { try { await api('/settings', { method: 'PUT', body: { watch: { auto: e.target.checked } } }); apply(await api('/watchlist')); } catch (err) { toast(TE(err.message), true); } } }), T('watch.auto')),
+        adding ? null : h('button', { class: 'btn sm', onclick: () => { adding = true; draw(); setTimeout(() => card.querySelector('input[name=instrument]')?.focus(), 20); } }, T('watch.add')))),
+      adding ? addForm() : '',
+      h('div', { class: 'wcols' }, WATCH_STAGES.map(column)),
+      h('p', { class: 'hint' }, T('watch.hint')));
+  }
+  api('/watchlist').then(apply).catch((e) => card.replaceChildren(h('h3', null, T('watch.title')), h('p', { class: 'err' }, TE(e.message))));
+  return card;
+}
+
 // ---------- BASIC VIEW ----------
 function basicPicks(m) {
   const byId = Object.fromEntries(m.instruments.map((a) => [a.id, a]));
@@ -412,6 +470,7 @@ function viewBasic() {
   const tone = { ATTACK: 'good', SELECTIVE: 'warn', PROTECT: 'crit' }[m.mode];
   const root = h('div', { class: 'basic' });
   root.append(h('div', { class: `card bstatus tone-${tone}` }, h('span', { class: 'dot' }), h('div', null, h('div', { class: 'bhead' }, T('basic.today.' + m.mode)), h('div', { class: 'muted' }, T('basic.today.sub', { ts: fmtTs(m.generatedAt) })))));
+  root.append(watchCard());
   if (!picks.length) root.append(h('div', { class: 'card empty' }, h('h2', null, T('basic.none')), h('p', { class: 'muted' }, T('basic.none.sub'))));
   else root.append(h('div', { class: 'bpicks' }, picks.map((a, i) => h('div', { class: 'card bpick' + (i === 0 ? ' main' : '') },
     h('div', { class: 'k muted small' }, T(i === 0 ? 'basic.pick.main' : 'basic.pick.alt')),
@@ -452,6 +511,7 @@ function viewDashboard() {
       { hero: true, title: ['structure', 'trend', 'setups', 'climate', 'portfolio'].map((k) => `${T('matrix.' + k)}: ${m.matrix.parts[k]}`).join('\n') }),
   ));
 
+  root.append(watchCard());
   root.append(h('div', { class: `card banner tone-${TONE.exec[m.exec]}` },
     h('span', { class: 'k muted small' }, T('banner.mode')),
     h('span', { class: 'mode' }, T('mode.' + m.mode)),
@@ -589,6 +649,7 @@ async function viewInstrument(id, tf, view) {
     instPicker(inst, d), h('span', { class: 'muted' }, instName(inst)),
     a?.ok ? [dirBadge(a.dir), gradeBox(a.grade), h('span', { class: 'badge' }, T('action.' + a.action))] : null,
     a?.ok ? h('button', { class: 'btn primary', onclick: () => positionTicket(inst, a) }, '+ ' + T('ticket.open')) : null,
+    h('button', { class: 'btn' + (d.watch ? ' on' : ''), title: d.watch ? T('watch.unwatch') : T('watch.watch'), onclick: async () => { try { if (d.watch) await api(`/watchlist/${encodeURIComponent(inst.id)}`, { method: 'DELETE' }); else await api('/watchlist', { method: 'POST', body: { instrument_id: inst.id } }); render(); } catch (e) { toast(TE(e.message), true); } } }, (d.watch ? '👁 ' + T('watch.watching') : '👁 ' + T('watch.watch'))),
     h('span', { class: 'muted small' }, d.group ? T('detail.group', { name: d.group.name, time: d.group.close_time, tz: d.group.timezone }) : '')));
   if (inst.last_error) root.append(h('div', { class: 'card err', style: 'margin-bottom:14px' }, T('detail.fetchError') + ' ' + inst.last_error));
   if (!a?.ok) {

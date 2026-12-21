@@ -7,6 +7,7 @@ import { sendReport, sendPositionsReport, smtpConfigured, smtpReady } from './ma
 import { advisePosition, closedH4, ACTION_RANK } from './positions.js';
 import { pushAlerts } from './push.js';
 import { updateSignals, resultR } from './signals.js';
+import { syncWatchlist } from './watchlist.js';
 
 // The market picture depends on the user's portfolio and limits, so the cache is per user.
 // Key 0 = the market alone, without positions (snapshots, group reports, shared alerts).
@@ -98,6 +99,7 @@ export async function refresh({ groupId = null, trigger = 'manual' } = {}) {
       if (groupId != null && !db.listInstruments(u.id).some((i) => i.enabled && i.group_id === groupId)) continue; // nothing of theirs in this group
       const market = getMarket(u.id);
       db.recordStages(u.id, market.instruments);
+      syncWatchlist(u.id, market, { notify: trigger === 'schedule' });
       const summary = summarize(market);
       const prev = db.lastSnapshot(u.id);
       const alerts = diffAlerts(prev?.summary, summary, { minGrade: settings.notify.minGrade, groupId });

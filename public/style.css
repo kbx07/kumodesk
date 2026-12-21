@@ -595,3 +595,22 @@ body[data-accent] .auth { --accent: var(--acc); }
 .bit.flower::before { content: "✿"; color: var(--theme-a); font-size: 16px; }
 .bit.heart::before { content: "♡"; color: var(--theme-b); font-size: 15px; }
 .bit.glyph { font-weight: 700; font-size: 17px; color: var(--theme-b); opacity: .3; }
+
+/* Watch list: three columns */
+.watchcard { margin-bottom: 14px; }
+.wcols { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+@media (max-width: 900px) { .wcols { grid-template-columns: 1fr; } }
+.wcol { background: var(--surface-2); border-radius: var(--radius); padding: 10px; border: 2px solid transparent; min-height: 120px; }
+.wcol.over { border-color: var(--accent); }
+.wcol-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 2px; }
+.wcol-body { display: grid; gap: 8px; margin-top: 8px; max-height: 360px; overflow-y: auto; }
+.w-play { box-shadow: inset 3px 0 0 var(--good); } .w-verifying { box-shadow: inset 3px 0 0 var(--warn); } .w-promising { box-shadow: inset 3px 0 0 var(--accent); }
+.witem { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-s); padding: 8px 10px; display: grid; gap: 3px; cursor: grab; }
+.wtop { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.wsym { font-weight: 700; }
+.wbtns { margin-left: auto; display: inline-flex; gap: 2px; }
+.wbtn { background: none; border: 0; cursor: pointer; color: var(--muted); font-size: 12px; padding: 2px 5px; border-radius: 4px; }
+.wbtn:hover { background: var(--surface-2); color: var(--ink); }
+.wnote { color: var(--ink-2); font-style: italic; }
+.wadd { margin: 8px 0 12px; }
+.btn.on { background: var(--accent-soft); color: var(--accent-ink); }
