@@ -303,6 +303,32 @@ test('server: setup, sign-in, roles, portfolio isolation, sharing, messages', as
   assert.equal((await bob('POST', '/levels', { instrument_id: 'EURUSD', level: 'abc' })).body.error, 'err.level');
   assert.equal((await bob('DELETE', '/levels/999')).status, 404);
   assert.ok(Array.isArray((await bob('GET', '/instrument/EURUSD')).body.levels));
+  // AI agent (experimental): settings are the super administrator's, keys are write-only, everybody else only learns whether they may use it
+  assert.equal((await carol('PUT', '/settings', { ai: { enabled: true } })).body.error, 'err.superOnly');
+  assert.equal((await alice('PUT', '/settings', { ai: { provider: 'nonsense' } })).body.error, 'err.aiProviderName');
+  assert.equal((await alice('PUT', '/settings', { ai: { control: 'root' } })).body.error, 'err.aiControl');
+  assert.equal((await alice('PUT', '/settings', { ai: { model: 'bad model; rm -rf' } })).body.error, 'err.aiModel');
+  assert.equal((await alice('GET', '/ai/state')).body.available, false);                       // nothing configured yet
+  assert.equal((await alice('POST', '/ai/chat', { message: 'hi' })).body.error, 'err.aiOff');
+  assert.equal((await bob('POST', '/ai/test')).status, 403);
+  const saved = await alice('PUT', '/settings', { ai: { enabled: true, provider: 'openai', openaiKey: 'sk-secret-abcdef123456', control: 'confirm', dailyLimit: 25 } });
+  assert.equal(saved.status, 200); assert.equal(saved.body.settings.ai.openaiKey, ''); assert.equal(saved.body.settings.ai.openaiKeySet, true);
+  assert.ok(!JSON.stringify((await alice('GET', '/settings')).body).includes('abcdef123456'));   // the key never comes back
+  assert.deepEqual(Object.keys((await bob('GET', '/settings')).body.settings.ai).sort(), ['allowUsers', 'control', 'enabled']);
+  assert.equal((await bob('GET', '/settings')).body.aiAvailable, false);                       // others need the super administrator's permission
+  assert.equal((await alice('GET', '/settings')).body.aiAvailable, true);
+  assert.equal((await bob('POST', '/ai/chat', { message: 'hi' })).body.error, 'err.aiOff');
+  assert.equal((await alice('POST', '/ai/chat', { message: '   ' })).body.error, 'err.aiEmpty');
+  assert.equal((await alice('POST', '/ai/actions/999/approve')).status, 404);
+  await alice('PUT', '/settings', { ai: { openaiKey: '-' } });                                    // a dash removes the key
+  assert.equal((await alice('GET', '/settings')).body.settings.ai.openaiKeySet, false);
+  // Live trading: personal; only an https address, and only with the risk acknowledged
+  assert.equal((await bob('PUT', '/settings', { live: { brokerUrl: 'javascript:alert(1)' } })).body.error, 'err.brokerUrl');
+  assert.equal((await bob('PUT', '/settings', { live: { brokerUrl: 'http://broker.test' } })).body.error, 'err.brokerUrl');
+  assert.equal((await bob('PUT', '/settings', { live: { brokerUrl: 'https://broker.test/x', enabled: true } })).body.error, 'err.liveNeeds');
+  assert.equal((await bob('PUT', '/settings', { live: { brokerName: 'Demo', brokerUrl: 'https://broker.test/x', enabled: true, ack: true } })).status, 200);
+  assert.equal((await bob('GET', '/settings')).body.settings.live.enabled, true);
+  assert.equal((await alice('GET', '/settings')).body.settings.live.enabled, false);           // personal
   // presence: who is online and on which device
   const me1 = people.find((u) => u.username === 'carol');
   assert.equal(me1.online, true); assert.equal(me1.devices.length, 1); assert.ok(me1.lastSeen);

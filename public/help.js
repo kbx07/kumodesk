@@ -92,6 +92,14 @@ const pl = [
       '**Nauka** (osobna zakładka): samouczek i FAQ – R, wielkość pozycji, metryki, 12 pułapek backtestu i lista kontrolna.',
     ],
   ] },
+  { id: 'ai', title: 'Agent AI i Live trading (eksperymentalne)', body: [
+    'Dwie eksperymentalne funkcje, domyślnie wyłączone:',
+    [
+      '**Agent AI** (menu „AI”): asystent Claude albo ChatGPT, który czyta analizy KumoDesk, odpowiada na pytania i – w granicach poziomu kontroli – dodaje wpisy do listy obserwacyjnej, ustawia alerty cenowe i zapisuje pomysły transakcji. Poziomy: **tylko odczyt**, **z zatwierdzaniem** (każda zmiana czeka na Twoje „zatwierdź”) i **automatyczny** (listy i alerty zmienia sam). Pomysły transakcji zawsze czekają na Twoją decyzję. Agent nie składa zleceń i nie zmienia ustawień, kont ani pozycji.',
+      'Konfiguruje go superadministrator w **Ustawienia → AI**: dostawca, klucz API, model, poziom kontroli, dzienny limit zapytań i opcjonalny codzienny przegląd po pierwszej analizie. Abonament Claude albo ChatGPT Plus nie daje dostępu przez API – potrzebny jest osobny klucz API, rozliczany za zużycie. Klucz jest zapisany w bazie i nigdy nie wraca do przeglądarki.',
+      '**Live trading** (menu, po włączeniu w **Ustawienia → Ogólne**): wpisujesz adres swojego brokera, a pozycja menu otwiera stronę z przyciskiem do brokera i gotowym poleceniem dla asystenta w przeglądarce (np. Claude w Chrome). Polecenie każe przygotować zlecenie i zatrzymać się przed ostatnim kliknięciem. KumoDesk niczego nie wykonuje ani nie steruje rozszerzeniem – to Ty zatwierdzasz zlecenie. Zacznij od rachunku demo.',
+    ],
+  ] },
   { id: 'positions', title: 'Pozycje i prowadzenie na H4', body: [
     'Przycisk **Dodaj do otwartych pozycji** otwiera okno jak u brokera: kierunek, ryzyko w % kapitału i stop. Cena wejścia jest pobierana z API w chwili zapisu. **To tylko wpis na listę** – zlecenie u brokera składasz sam.',
     'Co 4 godziny (00, 04, 08, 12, 16, 20 UTC) aplikacja ocenia każdą pozycję na zamkniętych świecach H4:',
@@ -263,6 +271,14 @@ const en = [
       '**Learn** (a separate tab): a tutorial and FAQ – R, position size, metrics, the 12 backtesting pitfalls and the checklist.',
     ],
   ] },
+  { id: 'ai', title: 'AI agent and Live trading (experimental)', body: [
+    'Two experimental features, off by default:',
+    [
+      'The **AI agent** (menu “AI”): a Claude or ChatGPT assistant that reads KumoDesk’s analyses, answers questions and – within its control level – adds watch-list entries, sets price alerts and records trade ideas. Levels: **read-only**, **with approval** (every change waits for your “approve”) and **automatic** (it changes lists and alerts by itself). Trade ideas always wait for your decision. The agent places no orders and changes no settings, accounts or positions.',
+      'The super administrator sets it up in **Settings → AI**: provider, API key, model, control level, a daily request limit and an optional daily review after the first analysis. A Claude subscription or ChatGPT Plus does not give API access – you need a separate API key, billed by usage. The key is stored in the database and never comes back to the browser.',
+      '**Live trading** (menu, once switched on in **Settings → General**): you enter your broker’s address, and the menu item opens a page with a button to the broker and a ready instruction for a browser assistant (e.g. Claude in Chrome). The instruction tells it to prepare the order and stop before the last click. KumoDesk executes nothing and does not control the extension – you confirm the order. Start with a demo account.',
+    ],
+  ] },
   { id: 'positions', title: 'Positions and H4 management', body: [
     'The **Add to open positions** button opens a broker-style ticket: direction, risk in % of capital and a stop. The entry price is fetched from the API when you save. **This is only a list entry** – you place the order at your broker yourself.',
     'Every 4 hours (00, 04, 08, 12, 16, 20 UTC) the app rates each position on closed H4 candles:',
@@ -432,6 +448,14 @@ const de = [
       '**Verlauf abspielen** (über dem D1-Chart): wählen Sie einen Punkt in der Vergangenheit und spielen Sie Kerze für Kerze oder mit 1–10-facher Geschwindigkeit vor. Alles nach der gewählten Kerze ist verborgen, wie damals – gut zum Üben des Wolkenlesens und um zu sehen, wie ein Signal bei seinem Auftreten aussah.',
       'Die **Checkliste vor dem Einstieg** (Instrumentenseite und Positionsticket): automatische Prüfungen von Daten, Stopp, Überdehnung, Limits und Signalhistorie sowie Ihre eigenen Bestätigungen (Kosten, Verlust am Stopp, Einstieg in der nächsten Sitzung, Abschaltregeln).',
       '**Lernen** (eigener Reiter): Tutorial und FAQ – R, Positionsgröße, Kennzahlen, die 12 Backtest-Fallstricke und die Checkliste.',
+    ],
+  ] },
+  { id: 'ai', title: 'KI-Agent und Live-Handel (experimentell)', body: [
+    'Zwei experimentelle Funktionen, standardmäßig aus:',
+    [
+      'Der **KI-Agent** (Menü „KI“): ein Claude- oder ChatGPT-Assistent, der die Analysen von KumoDesk liest, Fragen beantwortet und – im Rahmen seiner Kontrollstufe – Einträge der Beobachtungsliste anlegt, Preisalarme setzt und Handelsideen festhält. Stufen: **nur lesen**, **mit Genehmigung** (jede Änderung wartet auf Ihr „Genehmigen“) und **automatisch** (Listen und Alarme ändert er selbst). Handelsideen warten immer auf Ihre Entscheidung. Der Agent gibt keine Orders auf und ändert keine Einstellungen, Konten oder Positionen.',
+      'Der Superadministrator richtet ihn unter **Einstellungen → KI** ein: Anbieter, API-Schlüssel, Modell, Kontrollstufe, ein Tageslimit für Anfragen und eine optionale tägliche Durchsicht nach der ersten Analyse. Ein Claude-Abo oder ChatGPT Plus gibt keinen API-Zugang – nötig ist ein eigener API-Schlüssel, abgerechnet nach Verbrauch. Der Schlüssel liegt in der Datenbank und kommt nie zum Browser zurück.',
+      '**Live-Handel** (Menü, nach dem Einschalten unter **Einstellungen → Allgemein**): Sie tragen die Adresse Ihres Brokers ein, und der Menüpunkt öffnet eine Seite mit einer Schaltfläche zum Broker und einer fertigen Anweisung für einen Browser-Assistenten (z. B. Claude in Chrome). Die Anweisung lässt ihn die Order vorbereiten und vor dem letzten Klick anhalten. KumoDesk führt nichts aus und steuert die Erweiterung nicht – Sie bestätigen die Order. Beginnen Sie mit einem Demokonto.',
     ],
   ] },
   { id: 'positions', title: 'Positionen und Führung auf H4', body: [

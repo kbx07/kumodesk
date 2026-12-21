@@ -53,6 +53,8 @@ async function api(path, opts = {}) {
 }
 let me = null;            // signed-in user
 let lookCfg = { theme: 'normal', accent: '', appBg: 'default', custom: {} }; // the signed-in user's own look
+let aiOn = false;                                                           // the AI agent is available to this user
+let liveCfg = { enabled: false, brokerName: '', brokerUrl: '', ack: '' };   // the user's "Live trading" link
 let loginBg = 'aurora';                                                     // sign-in screen background (server setting)
 // Theme side figures: simple paper-cut style silhouettes (clothed, no detail).
 const FIG = {
@@ -531,7 +533,7 @@ function watchCard() {
           h('button', { class: 'wbtn', title: T('watch.remove'), 'aria-label': T('watch.remove'), onclick: () => call('DELETE', `/watchlist/${encodeURIComponent(it.instrument_id)}`) }, '✕'))),
       it.name && it.name !== it.instrument_id ? h('div', { class: 'muted small clip' }, it.name) : null,
       an ? h('div', { class: 'small' }, `${fmtPrice(an.close)} · ${signed(an.changePct, 2)}% · ${T('col.op')} ${an.op}`) : h('div', { class: 'muted small' }, T('watch.nodata')),
-      h('div', { class: 'muted small' }, T('watch.since', { ts: fmtTs(it.since) }), ' · ', h('span', { class: 'badge' }, T(it.source === 'auto' ? 'watch.src.auto' : 'watch.src.manual'))),
+      h('div', { class: 'muted small' }, T('watch.since', { ts: fmtTs(it.since) }), ' · ', h('span', { class: 'badge' }, T(it.source === 'auto' ? 'watch.src.auto' : it.source === 'ai' ? 'watch.src.ai' : 'watch.src.manual'))),
       it.note ? h('div', { class: 'wnote small' }, it.note) : null);
   };
   const column = (stage) => {
@@ -1041,7 +1043,7 @@ function twofaCard() {
 }
 async function viewSettings() {
   const root = h('div', null, h('div', { class: 'muted' }, T('loading')));
-  const [{ settings: s, providers, classes, loginBgs, appBgs, themes, accents, mailReady }, groups, instruments] = await Promise.all([api('/settings'), api('/groups'), api('/instruments')]);
+  const [{ settings: s, providers, classes, loginBgs, appBgs, themes, accents, mailReady, aiModels, aiDefaultModel }, groups, instruments] = await Promise.all([api('/settings'), api('/groups'), api('/instruments')]);
   usersCache = null;
   const save = async (patch, msg = T('saved')) => {
     try { await api('/settings', { method: 'PUT', body: patch }); toast(msg); await loadMarket(); return true; }
@@ -1053,6 +1055,23 @@ async function viewSettings() {
   const provOptions = (sel, allowEmpty, emptyLabel, kind = 'daily') => [allowEmpty ? h('option', { value: '', selected: !sel }, emptyLabel) : null, ...providers.filter((p) => p[kind]).map((p) => h('option', { value: p.id, selected: p.id === sel }, p.name))];
   const tzList = h('datalist', { id: 'tzlist' }, (Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []).map((z) => h('option', { value: z })));
 
+  /** "Live trading": where the menu item leads – the user's own broker page. */
+  const liveCard = () => {
+    const lv = s.live || {};
+    const ack = h('input', { type: 'checkbox', name: 'ack', checked: !!lv.ack });
+    const on = h('input', { type: 'checkbox', name: 'enabled', checked: !!lv.enabled });
+    const f = h('form', { class: 'form' },
+      field(T('live.settings.name'), h('input', { type: 'text', name: 'brokerName', value: lv.brokerName || '', maxlength: 40, placeholder: 'XTB, Scalable…' })),
+      field(T('live.settings.url'), h('input', { type: 'url', name: 'brokerUrl', value: lv.brokerUrl || '', placeholder: 'https://…', pattern: 'https://.+' })),
+      h('label', { class: 'inline-check wide' }, ack, T('live.ack')),
+      h('label', { class: 'inline-check wide' }, on, T('live.settings.enabled')),
+      h('div', null, h('button', { class: 'btn primary' }, T('save'))));
+    f.onsubmit = async (e) => {
+      e.preventDefault(); const d = formData(f);
+      if (await save({ live: { brokerName: d.brokerName, brokerUrl: d.brokerUrl, ack: d.ack === 'on', enabled: d.enabled === 'on' } })) { await refreshFlags(); render(); }
+    };
+    return h('div', { class: 'card section-gap' }, h('h3', null, T('live.settings.title'), h('span', { class: 'badge' }, T('ai.exp'))), f, h('p', { class: 'hint' }, T('live.settings.hint')));
+  };
   const panes = {
     general() {
       const f = h('form', { class: 'form' },
@@ -1110,6 +1129,7 @@ async function viewSettings() {
         h('div', { class: 'card section-gap' }, h('h3', null, T('acc.title'), h('span', { class: 'muted small' }, T(me.super ? 'user.role.super' : 'user.role.' + me.role))), acc),
         twofaCard(),
         pushCard(),
+        liveCard(),
         h('div', { class: 'card section-gap' }, h('h3', null, T('look.title')), look, h('p', { class: 'hint' }, T('look.personal'))),
         signin ? h('div', { class: 'card section-gap' }, h('h3', null, T('look.loginBg')), signin, h('p', { class: 'hint' }, T('look.hint'))) : '');
     },
@@ -1242,6 +1262,37 @@ async function viewSettings() {
       return h('div', { class: 'card' }, h('h3', null, T('set.tab.groups'), h('button', { class: 'btn sm', onclick: () => groupDialog(null) }, '+ ' + T('grp.add'))), table, h('p', { class: 'hint' }, T('grp.hint')));
     },
     updates() { return updateCard(); },
+    ai() {
+      const a = s.ai || {};
+      const prov = h('select', { name: 'provider', onchange: () => hints() }, ['anthropic', 'openai'].map((p) => h('option', { value: p, selected: p === a.provider }, T('ai.provider.' + p))));
+      const model = h('input', { type: 'text', name: 'model', value: a.model || '', list: 'ai-models', maxlength: 80, autocomplete: 'off' });
+      const dl = h('datalist', { id: 'ai-models' });
+      const hints = () => { dl.replaceChildren(...(aiModels[prov.value] || []).map((m) => h('option', { value: m }))); model.placeholder = aiDefaultModel[prov.value] || ''; };
+      hints();
+      const out = h('span', { class: 'small' });
+      const keyField = (name, label) => field(T(label), h('input', { type: 'password', name, value: '', autocomplete: 'new-password', placeholder: a[name + 'Set'] ? T('set.keySaved') : '' }), a[name + 'Set'] ? T('set.keySaved.hint') : null);
+      const f = h('form', { class: 'form' },
+        h('label', { class: 'inline-check wide' }, h('input', { type: 'checkbox', name: 'enabled', checked: !!a.enabled }), T('ai.enabled')),
+        field(T('ai.provider'), prov), field(T('ai.model'), model, T('ai.model.hint')), dl,
+        keyField('anthropicKey', 'ai.key.anthropic'), keyField('openaiKey', 'ai.key.openai'),
+        field(T('ai.control'), h('select', { name: 'control' }, ['read', 'confirm', 'auto'].map((c) => h('option', { value: c, selected: c === a.control }, T('ai.control.' + c)))), T('ai.control.hint')),
+        field(T('ai.dailyLimit'), num('dailyLimit', a.dailyLimit ?? 60, { min: 1, max: 1000, step: 1 })),
+        h('label', { class: 'inline-check wide' }, h('input', { type: 'checkbox', name: 'allowUsers', checked: !!a.allowUsers }), T('ai.allowUsers')),
+        h('label', { class: 'inline-check wide' }, h('input', { type: 'checkbox', name: 'autoRun', checked: !!a.autoRun }), T('ai.autoRun')),
+        h('div', { class: 'wide sharerow' }, h('button', { class: 'btn primary' }, T('save')), h('button', { type: 'button', class: 'btn', onclick: async (e) => {
+          e.target.disabled = true; out.textContent = '…';
+          try { const r = await api('/ai/test', { method: 'POST' }); out.textContent = T('ai.test.ok', { provider: r.provider === 'openai' ? 'ChatGPT' : 'Claude', model: r.model }); out.className = 'small good'; }
+          catch (err) { out.textContent = T('ai.test.fail') + ' ' + TE(err.message); out.className = 'small err'; }
+          e.target.disabled = false;
+        } }, T('ai.test')), out));
+      f.onsubmit = async (e) => {
+        e.preventDefault(); const d = formData(f);
+        const body = { enabled: d.enabled === 'on', provider: d.provider, model: d.model, control: d.control, dailyLimit: Number(d.dailyLimit), allowUsers: d.allowUsers === 'on', autoRun: d.autoRun === 'on', anthropicKey: d.anthropicKey, openaiKey: d.openaiKey };
+        if (await save({ ai: body })) { await refreshFlags(); render(); }
+      };
+      return h('div', null, h('div', { class: 'card' }, h('h3', null, T('ai.title'), h('span', { class: 'badge' }, T('ai.exp'))), f),
+        h('div', { class: 'card section-gap' }, h('h3', null, T('ai.about.title')), h('ul', { class: 'hint' }, ['exp', 'api', 'data', 'can', 'cost'].map((k) => h('li', null, T('ai.about.' + k))))));
+    },
     instruments() {
       const gname = Object.fromEntries(groups.map((g) => [g.id, g]));
       const cats = [...new Set(instruments.map((i) => i.category))];
@@ -1435,7 +1486,7 @@ async function viewSettings() {
     document.body.append(dlg); dlg.showModal();
   }
 
-  const tabs = isSuper() ? ['general', 'users', 'capital', 'data', 'analysis', 'groups', 'instruments', 'notify', 'risk', 'updates', 'logs']
+  const tabs = isSuper() ? ['general', 'users', 'capital', 'data', 'analysis', 'groups', 'instruments', 'notify', 'ai', 'risk', 'updates', 'logs']
     : isAdmin() ? ['general', 'users', 'capital', 'analysis', 'groups', 'instruments', 'risk'] : ['general', 'capital', 'instruments', 'risk'];
   if (!tabs.includes(settingsTab)) settingsTab = 'general';
   const body = h('div');
@@ -1444,6 +1495,106 @@ async function viewSettings() {
   const catList = h('datalist', { id: 'catlist' }, [...new Set(instruments.map((x) => x.category))].map((c) => h('option', { value: c })));
   root.replaceChildren(tzList, catList, tabBar, body);
   return root;
+}
+
+// ---------- AI AGENT (experimental) ----------
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** What an agent action means, in words. */
+function actLabel(a) {
+  const p = { ...a.args };
+  if (a.tool === 'watch_add') p.stage = p.stage ? T('watch.stage.' + p.stage) : T('ai.byAnalysis');
+  else if (p.stage) p.stage = T('watch.stage.' + p.stage);
+  if (p.direction) p.direction = T('dir.' + p.direction);
+  if (p.level != null) p.level = fmtPrice(p.level);
+  if (p.stop != null) p.stop = fmtPrice(p.stop);
+  return T('ai.act.' + a.tool, p);
+}
+async function viewAi() {
+  let st;
+  try { st = await api('/ai/state'); } catch (e) { return h('div', { class: 'card err' }, TE(e.message)); }
+  if (!st.available) return h('div', { class: 'card' }, h('h3', null, T('ai.title')), h('p', { class: 'muted' }, T('ai.off')), isSuper() ? h('a', { class: 'btn', href: '#/settings', onclick: () => { settingsTab = 'ai'; } }, T('set.tab.ai')) : null);
+  const root = h('div', { class: 'aipage' });
+  let busy = false, thinking = null;
+  const reload = async () => { st = await api('/ai/state'); draw(); };
+  const decide = async (a, d) => { try { await api(`/ai/actions/${a.id}/${d}`, { method: 'POST' }); await loadMarket(); await reload(); } catch (e) { toast(TE(e.message), true); await reload().catch(() => {}); } };
+  const send = async (input) => {
+    const text = input.value.trim();
+    if (!text || busy) return;
+    busy = true; thinking = text; input.value = ''; draw();
+    try {
+      const { run } = await api('/ai/chat', { method: 'POST', body: { message: text } });
+      let r = null;
+      for (let i = 0; i < 160 && !r; i++) {
+        await sleep(1500);
+        const s = await api(`/ai/runs/${run}`);
+        if (s.status === 'done') r = s.result; else if (s.status === 'error') throw new Error(s.error.code);
+      }
+      if (!r) throw new Error('err.aiProvider');
+      if (r.refusal) toast(T('ai.refusal', { cat: r.refusal }), true); else if (r.truncated) toast(T('ai.truncated'));
+      if (r.actions.some((a) => a.status === 'done')) await loadMarket();
+    } catch (e) { toast(TE(e.message), true); }
+    busy = false; thinking = null;
+    await reload();
+  };
+  function draw() {
+    const input = h('textarea', { rows: 2, placeholder: T('ai.chat.placeholder'), maxlength: 2000, disabled: busy, onkeydown: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(input); } } });
+    const msgs = [...st.messages, ...(thinking ? [{ role: 'user', content: thinking, ts: new Date().toISOString(), source: 'chat' }] : [])];
+    const bubble = (m) => h('div', { class: `aimsg ${m.role}` }, h('div', { class: 'small muted' }, m.role === 'user' ? me.username : 'AI', m.source === 'auto' ? ` · ${T('ai.auto')}` : '', ' · ', fmtTs(m.ts)), h('div', { class: 'aitext' }, m.content));
+    const row = (a, buttons) => h('div', { class: 'airow' }, h('div', { class: 'grow' }, actLabel(a), a.tool === 'propose_trade' && a.args.rationale ? h('div', { class: 'muted small' }, a.args.rationale) : null), h('span', { class: 'muted small nowrap' }, fmtTs(a.ts)), buttons);
+    root.replaceChildren(
+      h('div', { class: 'card' }, h('h3', null, T('ai.title'), h('span', { class: 'badge' }, T('ai.exp'))),
+        h('div', { class: 'muted small' }, `${st.provider === 'openai' ? 'ChatGPT' : 'Claude'} · ${st.model} · ${T('ai.control.short.' + st.control)} · ${T('ai.usage', { requests: st.usage.requests, limit: st.usage.limit, tokens: st.usage.tokens_in + st.usage.tokens_out })}`)),
+      st.pending.length ? h('div', { class: 'card aipending' }, h('h3', null, T('ai.pending')), st.pending.map((a) => row(a, h('span', { class: 'nowrap' },
+        h('button', { class: 'btn sm primary', onclick: () => decide(a, 'approve') }, T('ai.approve')), ' ', h('button', { class: 'btn sm', onclick: () => decide(a, 'reject') }, T('ai.reject')))))) : '',
+      st.proposals.some((a) => a.status === 'proposed') ? h('div', { class: 'card' }, h('h3', null, T('ai.proposals')), st.proposals.filter((a) => a.status === 'proposed').map((a) => row(a, h('span', { class: 'nowrap' },
+        h('button', { class: 'btn sm primary', onclick: () => decide(a, 'accept') }, T('ai.accept')), ' ', h('button', { class: 'btn sm', onclick: () => decide(a, 'dismiss') }, T('ai.dismiss')))))) : '',
+      h('div', { class: 'card aichat' }, h('div', { class: 'aimsgs' }, msgs.length ? msgs.map(bubble) : h('p', { class: 'muted' }, T('ai.chat.empty')),
+        thinking ? h('div', { class: 'aimsg assistant' }, h('div', { class: 'muted' }, T('ai.thinking'))) : ''),
+        h('div', { class: 'aiinput' }, input, h('div', { class: 'aibtns' }, h('button', { class: 'btn primary', disabled: busy, onclick: () => send(input) }, T('ai.send')),
+          h('button', { class: 'btn sm', disabled: busy || !st.messages.length, onclick: async () => { if (!confirm(T('ai.clear.confirm'))) return; await api('/ai/history', { method: 'DELETE' }); await reload(); } }, T('ai.clear')))),
+        h('p', { class: 'hint' }, T('ai.disclaimer'))),
+      st.recent.length ? h('div', { class: 'card' }, h('h3', null, T('ai.recent')), st.recent.map((a) => row(a, h('span', { class: `badge st-${a.status}` }, T('ai.status.' + a.status))))) : '');
+    const box = root.querySelector('.aimsgs'); if (box) box.scrollTop = box.scrollHeight;
+  }
+  draw();
+  return root;
+}
+
+// ---------- LIVE TRADING (experimental) ----------
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); toast(T('live.copied')); return; } catch { /* not a secure context, or refused */ }
+  const ta = h('textarea', { style: 'position:fixed;opacity:0' }); ta.value = text; document.body.append(ta); ta.select();
+  try { document.execCommand('copy'); toast(T('live.copied')); } catch { prompt(T('live.copyManual'), text); }
+  ta.remove();
+}
+/** The instruction to paste into Claude in Chrome on the broker's page. It prepares the order and stops before the last click. */
+function liveBrief(it) {
+  const risk = it.risk, amount = capitalCfg.start > 0 ? T('live.brief.amount', { amount: money((currentEquity ?? capitalCfg.start) * risk / 100), risk }) : T('live.brief.risk', { risk });
+  return T('live.brief', { broker: liveCfg.brokerName || new URL(liveCfg.brokerUrl).host, dir: T(it.dir === 'LONG' ? 'basic.buy' : 'basic.sell'), instrument: `${it.id}${it.name && it.name !== it.id ? ` (${it.name})` : ''}`, stop: fmtPrice(it.stop), amount, price: fmtPrice(it.price) });
+}
+async function viewLive() {
+  if (!(liveCfg?.enabled && liveCfg.brokerUrl)) return h('div', { class: 'card' }, h('h3', null, T('live.title')), h('p', { class: 'muted' }, T('live.need')), h('a', { class: 'btn', href: '#/settings', onclick: () => { settingsTab = 'general'; } }, T('nav.settings')));
+  const items = [];
+  try {
+    const w = await api('/watchlist');
+    for (const x of w.items.filter((i) => i.stage === 'play')) {
+      const a = market?.instruments?.find((y) => y.id === x.instrument_id);
+      if (a?.ok && a.plan?.params?.stop != null && a.dir !== 'NEUTRAL') items.push({ id: a.id, name: instName(a), dir: a.dir, price: a.close, stop: a.plan.params.stop, risk: capitalCfg.defaultRisk || 1, src: 'watch' });
+    }
+  } catch { /* the list is optional here */ }
+  if (aiOn) {
+    try { for (const p of (await api('/ai/state')).proposals.filter((x) => x.status === 'accepted')) { const inst = market?.instruments?.find((y) => y.id === p.args.id); items.push({ id: p.args.id, name: inst ? instName(inst) : p.args.id, dir: p.args.direction, price: p.args.price, stop: p.args.stop, risk: p.args.risk_pct, src: 'ai', note: p.args.rationale }); } } catch { /* optional */ }
+  }
+  const name = liveCfg.brokerName || new URL(liveCfg.brokerUrl).host;
+  const row = (it) => h('div', { class: 'airow' }, h('div', { class: 'grow' }, h('b', null, it.id), ' ', dirBadge(it.dir), ' ', h('span', { class: 'small' }, `${fmtPrice(it.price)} · ${T('ticket.stop')} ${fmtPrice(it.stop)} · ${it.risk}%`),
+    h('span', { class: 'badge', style: 'margin-left:8px' }, T('live.src.' + it.src)), it.note ? h('div', { class: 'muted small' }, it.note) : null),
+    h('button', { class: 'btn sm', onclick: () => copyText(liveBrief(it)) }, T('live.copy')));
+  return h('div', null,
+    h('div', { class: 'card livewarn' }, h('h3', null, T('live.title'), h('span', { class: 'badge' }, T('ai.exp'))), h('p', null, h('b', null, T('live.warn.title'))),
+      h('ul', null, h('li', null, T('live.warn.1')), h('li', null, T('live.warn.2')), h('li', null, T('live.warn.3'))),
+      h('a', { class: 'btn primary', href: liveCfg.brokerUrl, target: '_blank', rel: 'noopener noreferrer' }, T('live.open', { name }), ' ↗')),
+    h('div', { class: 'card' }, h('h3', null, T('live.ideas'), items.length > 1 ? h('button', { class: 'btn sm', onclick: () => copyText(items.map(liveBrief).join('\n\n---\n\n')) }, T('live.copyAll')) : null),
+      items.length ? items.map(row) : h('p', { class: 'muted' }, T('live.ideas.none')), h('p', { class: 'hint' }, T('live.hint'))));
 }
 
 // ---------- HOW TO USE / LEARN ----------
@@ -1771,7 +1922,7 @@ async function shareBox() {
 }
 
 // ---------- BELL ----------
-const BELL_ICON = { ANALYSIS: '◎', NEW_SETUP: '▲', UPGRADE: '▲', SETUP_LOST: '▽', REGIME: '↻', EXEC: '↻', POSITION: '!', POSITION_H4: '!', LEVEL: '⚑', WATCH: '◉' };
+const BELL_ICON = { ANALYSIS: '◎', NEW_SETUP: '▲', UPGRADE: '▲', SETUP_LOST: '▽', REGIME: '↻', EXEC: '↻', POSITION: '!', POSITION_H4: '!', LEVEL: '⚑', WATCH: '◉', AI: '✦' };
 function updateBell() {
   const n = status?.bell?.unread || 0, el = $('#bellcount');
   el.hidden = !n; el.textContent = n > 99 ? '99+' : String(n);
@@ -1832,13 +1983,22 @@ async function refreshLive() {
 
 // ---------- routing / loop ----------
 const NAV = [['#/', 'nav.dashboard'], ['#/portfolio', 'nav.portfolio'], ['#/history', 'nav.history'], ['#/settings', 'nav.settings'], ['#/learn', 'nav.learn'], ['#/help', 'nav.help']];
+/** The menu: the fixed items, plus AI and Live trading for those who have them switched on. */
+function navItems() {
+  const items = NAV.filter(([href]) => uiMode === 'pro' || href !== '#/history');
+  const at = items.findIndex(([href]) => href === '#/settings');
+  const extra = [...(aiOn ? [['#/ai', 'nav.ai']] : []), ...(liveCfg?.enabled && liveCfg.brokerUrl ? [['#/live', 'nav.live']] : [])];
+  items.splice(at < 0 ? items.length : at, 0, ...extra);
+  return items;
+}
+const refreshFlags = async () => { try { const cfg = await api('/settings'); aiOn = !!cfg.aiAvailable; liveCfg = cfg.settings.live; } catch { /* keep what we have */ } };
 let renderSeq = 0;
 async function render() {
   const seq = ++renderSeq;
   route = location.hash || '#/';
   document.documentElement.lang = lang;
   $('#mode').replaceChildren(...['basic', 'pro'].map((mo) => h('button', { class: uiMode === mo ? 'on' : '', title: T('ui.' + mo + '.hint'), onclick: () => setMode(mo) }, T('ui.' + mo))));
-  $('#nav').replaceChildren(...NAV.filter(([href]) => uiMode === 'pro' || href !== '#/history').map(([href, key]) => h('a', { href, class: (route === href || route.startsWith(href + '?') || (href === '#/' && route.startsWith('#/i/'))) ? 'active' : '' }, T(key))));
+  $('#nav').replaceChildren(...navItems().map(([href, key]) => h('a', { href, class: (route === href || route.startsWith(href + '?') || (href === '#/' && route.startsWith('#/i/'))) ? 'active' : '' }, T(key))));
   $('#disclaimer').textContent = T('disclaimer');
   $('#lang').value = langPref;
   if (!me) return;
@@ -1852,6 +2012,8 @@ async function render() {
     else if (route.startsWith('#/settings')) { const g = new URLSearchParams(route.split('?')[1] || '').get('google'); if (g) { settingsTab = 'notify'; history.replaceState(null, '', '#/settings'); setTimeout(() => toast(g === 'ok' ? T('smtp.google.ok') : T('smtp.google.fail') + ' ' + g, g !== 'ok'), 100); } node = await viewSettings(); }
     else if (route === '#/help') node = viewHelp();
     else if (route === '#/learn') node = viewLearn();
+    else if (route === '#/ai') node = await viewAi();
+    else if (route === '#/live') node = await viewLive();
     else node = uiMode === 'basic' ? viewBasic() : viewDashboard();
   } catch (e) { node = h('div', { class: 'card err' }, TE(e.message)); }
   if (seq === renderSeq) { $('#view').replaceChildren(node); refreshLive(); }
@@ -1925,6 +2087,7 @@ async function startApp() {
     status = st; wasRunning = st.job.running;
     capitalCfg = cfg.settings.capital;
     lookCfg = cfg.settings.look; applyLook(); // the user's own look, once signed in
+    aiOn = !!cfg.aiAvailable; liveCfg = cfg.settings.live; render();
     api('/capital').then((c) => { currentEquity = c.stats.equity; }).catch(() => {});
     // first launch: e-mail language = browser language
     if (isSuper() && !cfg.settings.notify.lang) api('/settings', { method: 'PUT', body: { notify: { lang } } }).catch(() => {});
