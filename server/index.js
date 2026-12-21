@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import * as db from './db.js';
 import { PROVIDERS, fetchInstrumentQuote, fetchInstrument, fetchInstrumentH4, deriveSymbol } from './providers/index.js';
 import { buildLedger, tradeR } from './capital.js';
-import { computeIchimoku } from './ichimoku.js';
+import { computeIchimoku, scoreAt } from './ichimoku.js';
 import { getMarket, refresh, checkPositions, invalidate, job } from './runner.js';
 import { closedH4 } from './positions.js';
 import { startScheduler } from './scheduler.js';
@@ -626,6 +626,9 @@ app.get('/api/instrument/:id', wrap(async (req, res) => {
     tenkan: ich.tenkan.slice(from), kijun: ich.kijun.slice(from),
     cloudA: ich.cloudA.slice(from), cloudB: ich.cloudB.slice(from), // longer by `shift` (future cloud)
   };
+  // per-candle D1 score for the history replay (each value uses only data up to its own candle)
+  chart.scores = bars.slice(from).map((_, j) => { const s = scoreAt(bars, ich, from + j); return s ? s.score : null; });
+  chart.threshold = settings.scoring.dirThreshold;
   const positions = market.portfolio.positions.filter((p) => p.instrument_id === inst.id);
   // Chart arrows: every candle on which the recommendation turned into "trade"; drawn on the next candle (the entry day).
   // The stored history ends with the last finished day, so the newest candle is added from the current analysis.

@@ -66,3 +66,18 @@ test('weekly aggregation: Monday–Friday into one candle', () => {
   assert.deepEqual({ date: w[0].date, o: w[0].o, h: w[0].h, l: w[0].l, c: w[0].c }, { date: '2024-01-01', o: 99.8, h: 105, l: 99, c: 104 });
   assert.equal(w[1].date, '2024-01-08');
 });
+
+test('replay: cutting the series at a candle gives exactly what the chart looked like then (no look-ahead)', () => {
+  let x = 7; const rnd = () => ((x = (x * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const bars = []; let p = 100;
+  for (let i = 0; i < 260; i++) { const o = p, c = o * (1 + (rnd() - 0.48) * 0.02); bars.push({ date: `d${i}`, o, h: Math.max(o, c) * 1.003, l: Math.min(o, c) * 0.997, c }); p = c; }
+  const full = computeIchimoku(bars), sh = full.params.shift;
+  for (const k of [90, 150, 259]) {
+    const cut = computeIchimoku(bars.slice(0, k + 1));
+    assert.deepEqual(full.tenkan.slice(0, k + 1), cut.tenkan);
+    assert.deepEqual(full.kijun.slice(0, k + 1), cut.kijun);
+    assert.deepEqual(full.cloudA.slice(0, k + 1 + sh), cut.cloudA);   // incl. the future cloud, which depends only on the past
+    assert.deepEqual(full.cloudB.slice(0, k + 1 + sh), cut.cloudB);
+    assert.equal(scoreAt(bars, full, k)?.score, scoreAt(bars.slice(0, k + 1), cut, k)?.score);
+  }
+});

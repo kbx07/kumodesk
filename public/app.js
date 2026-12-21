@@ -396,6 +396,55 @@ function tile(key, value, sub, tone, pct, extra) {
     pct != null ? h('div', { class: 'meter' }, h('i', { style: `width:${Math.max(3, Math.min(100, pct))}%` })) : null);
 }
 
+// ---------- HISTORY REPLAY ----------
+/** The chart as it looked at candle rp.k: nothing after that candle exists yet – lines, cloud, Chikou and signals alike. */
+function replayData(d, rp) {
+  const ch = d.chart;
+  if (!rp.on) return { ...ch, openBar: d.openBar };
+  const k = Math.min(rp.k, ch.bars.length - 1), sh = ch.shift, date = ch.bars[k].date;
+  return { ...ch, bars: ch.bars.slice(0, k + 1), tenkan: ch.tenkan.slice(0, k + 1), kijun: ch.kijun.slice(0, k + 1),
+    cloudA: ch.cloudA.slice(0, k + 1 + sh), cloudB: ch.cloudB.slice(0, k + 1 + sh), signals: (ch.signals || []).filter((x) => x.date <= date), openBar: d.openBar && k === ch.bars.length - 1 };
+}
+/** Controls to replay the chart candle by candle, like a tape: pick a point, play forward, step. */
+function replayBar(d, rp, redraw) {
+  const ch = d.chart, n = ch.bars.length, minK = Math.min(n - 1, 80);
+  const box = h('div', { class: 'replay' });
+  let timer = null;
+  const stop = () => { rp.playing = false; clearInterval(timer); timer = null; };
+  const info = h('span', { class: 'small' });
+  const slider = h('input', { type: 'range', min: String(minK), max: String(n - 1), value: String(n - 1), 'aria-label': T('replay.title'), oninput: (e) => { stop(); set(Number(e.target.value)); } });
+  const playBtn = h('button', { class: 'btn sm', onclick: () => (rp.playing ? stop() : play()) });
+  function label() {
+    const k = rp.k, b = ch.bars[k], sc = ch.scores?.[k];
+    const dir = sc == null ? null : sc >= ch.threshold ? 'LONG' : sc <= -ch.threshold ? 'SHORT' : 'NEUTRAL';
+    const mark = (ch.signals || []).find((x) => x.date === b.date);
+    info.replaceChildren(h('b', null, b.date), ` · ${T('ohlc.c')} ${fmtPrice(b.c)}`, sc == null ? '' : ` · ${T('replay.score')} ${signed(sc, 0)} ${T('dir.' + dir)}`,
+      mark ? h('b', { style: `margin-left:8px;color:var(--${mark.dir === 'LONG' ? 'up' : 'down'})` }, `${mark.dir === 'LONG' ? '▲' : '▼'} ${T('replay.signal')}${mark.grade ? ' ' + mark.grade : ''}`) : '',
+      k === n - 1 ? h('span', { class: 'muted', style: 'margin-left:8px' }, T('replay.now')) : '');
+    playBtn.textContent = rp.playing ? '⏸' : '▶'; playBtn.title = T(rp.playing ? 'replay.pause' : 'replay.play');
+    slider.value = String(k);
+  }
+  function set(k) { rp.k = Math.max(minK, Math.min(n - 1, k)); label(); redraw(); }
+  function play() {
+    if (rp.k >= n - 1) rp.k = minK;
+    rp.playing = true; label();
+    clearInterval(timer);
+    timer = setInterval(() => { if (!box.isConnected) { stop(); return; } if (rp.k >= n - 1) { stop(); label(); return; } set(rp.k + 1); }, 900 / rp.speed);
+  }
+  const speed = h('select', { 'aria-label': T('replay.speed'), style: 'width:auto', onchange: (e) => { rp.speed = Number(e.target.value); if (rp.playing) play(); } }, [1, 2, 5, 10].map((v) => h('option', { value: String(v), selected: v === rp.speed }, v + '×')));
+  const controls = h('div', { class: 'replayctl', hidden: true },
+    h('button', { class: 'btn sm', title: T('replay.back'), onclick: () => { stop(); set(rp.k - 1); } }, '⏮'), playBtn,
+    h('button', { class: 'btn sm', title: T('replay.fwd'), onclick: () => { stop(); set(rp.k + 1); } }, '⏭'), speed, slider, info);
+  const toggle = h('button', { class: 'btn sm', onclick: () => {
+    rp.on = !rp.on; stop();
+    controls.hidden = !rp.on; toggle.classList.toggle('on', rp.on); toggle.textContent = '⏯ ' + T(rp.on ? 'replay.stop' : 'replay.start');
+    if (rp.on) { rp.k = Math.max(minK, n - 1 - 60); label(); }
+    redraw();
+  } }, '⏯ ' + T('replay.start'));
+  box.append(h('div', { class: 'replayhead' }, toggle, h('span', { class: 'muted small' }, T('replay.hint'))), controls);
+  return box;
+}
+
 // ---------- WATCH LIST ----------
 const WATCH_STAGES = ['promising', 'verifying', 'play'];
 /** The list of instruments being followed, in three columns: promising → verifying → play. */
@@ -658,6 +707,7 @@ async function viewInstrument(id, tf, view) {
   }
   const link = (tfv, vw) => `#/i/${encodeURIComponent(inst.id)}?tf=${tfv}&view=${vw}`;
   const tip = h('div', { class: 'tip', hidden: true });
+  const rp = { on: false, k: 0, playing: false, speed: 1 }; // history replay state
   const canvas = h('canvas', { role: 'img', 'aria-label': `Ichimoku ${inst.id}` });
   const chartCard = h('div', { class: 'card', style: 'margin-bottom:14px' },
     h('h3', null, h('span', { class: 'chips' }, d.tf === 'h4' ? T('detail.chartH4') : T('detail.chart'),
@@ -665,6 +715,7 @@ async function viewInstrument(id, tf, view) {
       h('span', { class: 'muted small' }, d.view === 'live'
         ? (d.openBar ? T('detail.openCandle', { date: d.chart.bars.at(-1)?.date ?? '–', ts: fmtTs(d.updatedAt) }) : T('detail.noOpenCandle', { date: d.chart.bars.at(-1)?.date ?? '–' }))
         : T('detail.lastCandle', { date: d.chart.bars.at(-1)?.date ?? a.date }))),
+    replayBar(d, rp, () => redraw()),
     h('div', { class: 'viewswitch' },
       h('a', { class: 'vbtn' + (d.view === 'analysis' ? ' on' : ''), href: link(d.tf, 'analysis') }, h('b', null, T('view.analysis')), h('span', null, T(d.tf === 'h4' ? 'view.analysis.subH4' : 'view.analysis.sub'))),
       h('a', { class: 'vbtn' + (d.view === 'live' ? ' on' : ''), href: link(d.tf, 'live') }, h('b', null, T('view.live')), h('span', null, T('view.live.sub')))),
@@ -679,7 +730,7 @@ async function viewInstrument(id, tf, view) {
   root.append(chartCard);
   if (uiMode === 'pro') root.append(funnelList(a));
   if (d.positions.length) root.append(positionsCard(d.positions, false));
-  const redraw = () => drawIchimoku(canvas, tip, { ...d.chart, openBar: d.openBar }, { open: T('ohlc.o'), high: T('ohlc.h'), low: T('ohlc.l'), close: T('ohlc.c'), ahead: T('chart.ahead'), open_candle: T('chart.openCandle'), signal: T('chart.signal'), LONG: T('dir.LONG'), SHORT: T('dir.SHORT') });
+  const redraw = () => drawIchimoku(canvas, tip, replayData(d, rp), { open: T('ohlc.o'), high: T('ohlc.h'), low: T('ohlc.l'), close: T('ohlc.c'), ahead: T('chart.ahead'), open_candle: T('chart.openCandle'), signal: T('chart.signal'), LONG: T('dir.LONG'), SHORT: T('dir.SHORT') });
   requestAnimationFrame(redraw);
   window.onresize = () => { if (canvas.isConnected) redraw(); };
 
